@@ -4,6 +4,7 @@
 //  - 키워드: 광고 보고서(엑셀/CSV) 업로드 → 키워드별 성과 → 제외 키워드 추천
 //  - 수정 사항: 변경안 목록 → 사용자 동의 후 적용(일예산·목표 ROAS·ON/OFF) / 제외 키워드는 복사 + 편집 화면
 import { ISSUE_DEFS } from './lib/core.js';
+import { progressHtml, startTicker } from './lib/progressui.js';
 import {
   AD_FLAGS, AD_DEFAULTS, analyzeCampaigns, summarizeAds, adsCSV, adCampaignUrl, breakEvenRoas,
   aiSmartComparison, SERVING_HINTS, CHANGE_FIELDS, proposeChanges, negKeywordAdvice, PLAN_RULE_DEFAULTS, recentChangeIndex, budgetUse, evaluateEffects, EFFECT_LABELS, adProductIssues, validateChange, changeWarning, adEditUrl,
@@ -420,18 +421,39 @@ async function renderLog() {
     `<div class="item"><div class="ids">${esc(fmt(l.at))}${l.demo ? ' (데모)' : ''}</div><div>${l.ok ? '✅' : '❌'} ${esc(l.campaignName)} · ${esc(CHANGE_FIELDS[l.field] ? CHANGE_FIELDS[l.field].label : l.field)}: ${esc(fieldVal(l.field, l.from))} → ${esc(fieldVal(l.field, l.to))}</div><div class="ids">${esc(l.message)}</div>${l.ok && !l.demo ? effHtml(eff.get(l.at + '|' + l.campaignId + '|' + l.field)) : ''}</div>`).join('') || '<div class="muted">기록 없음</div>';
 }
 
+// 광고 점검 단계: 광고센터 연결 → 캠페인 목록 → 캠페인 성과 → 광고그룹 상세 → 광고 상품 성과
+const AD_STEPS = [
+  { label: '광고센터 연결', weight: 5 }, { label: '캠페인 목록', weight: 10 }, { label: '캠페인 성과', weight: 25 },
+  { label: '광고그룹 상세', weight: 35 }, { label: '광고 상품', weight: 25 },
+];
+const AD_PHASE_STEP = { campaigns: 1, metrics: 2, details: 3, products: 4 };
+const AD_PHASE_UNIT = { campaigns: '개', metrics: '개 캠페인', details: '개 캠페인', products: '개 광고' };
+let lastAdStep = 0; // 쉬는 중(cooldown)에는 마지막 단계 유지
+
 function renderStatus(st) {
   const el = $('adStatus');
   el.className = 'status';
   if (st && st.state === 'running') {
-    el.classList.add('running');
+    el.classList.add('running', 'has-prog');
     const p = st.progress;
-    if (p && p.phase === 'cooldown') { el.textContent = '광고센터 응답이 막혀 1분 쉬었다가 다시 시도합니다…'; $('adScanBtn').disabled = true; return; }
-    if (st.waiting === 'login') { el.textContent = '광고센터 로그인 대기 중… 열린 화면에서 「쿠팡 마켓플레이스 & 로켓그로스 판매자 → 로그인하기」를 누르면 자동으로 점검을 시작합니다. (최대 3분)'; $('adScanBtn').disabled = true; return; }
-    el.textContent = `광고 점검 중… ${p ? (p.phase === 'metrics' ? `캠페인 성과 ${p.done}/${p.total}` : p.phase === 'details' ? `광고그룹 상세 ${p.done}/${p.total}` : p.phase === 'products' ? `광고 상품 목록 ${p.done}/${p.total}` : `캠페인 ${p.done}개 확인`) : '광고센터 화면으로 이동 중'}`;
+    const phase = p && p.phase;
+    let step = phase in AD_PHASE_STEP ? AD_PHASE_STEP[phase] : 0;
+    if (phase === 'cooldown') step = lastAdStep;
+    lastAdStep = step;
+    const live = p && phase !== 'cooldown';
+    const done = live ? p.done : 0;
+    const total = live ? p.total : 0;
+    let title = '광고 점검 중';
+    let note = '광고센터 차단을 피하려고 요청 사이에 잠깐씩 쉬며 조회합니다. 열린 광고센터 탭은 닫지 마세요.';
+    if (phase === 'cooldown') { title = '광고센터 응답이 막혀 1분 쉬는 중'; note = '1분 뒤 자동으로 다시 시도합니다.'; }
+    else if (st.waiting === 'login') { title = '광고센터 로그인 대기 중'; note = '열린 화면에서 「쿠팡 마켓플레이스 & 로켓그로스 판매자 → 로그인하기」를 누르면 자동으로 점검을 시작합니다. (최대 3분)'; }
+    else if (!p) note = '광고센터 화면으로 이동 중… ' + note;
+    el.innerHTML = progressHtml({ title, note, steps: AD_STEPS, step, done, total, unit: AD_PHASE_UNIT[phase] || '', startedAt: st.startedAt });
     $('adScanBtn').disabled = true;
+    $('adScanBtn').textContent = '점검 중…';
     return;
   }
+  $('adScanBtn').textContent = '광고 점검';
   $('adScanBtn').disabled = false;
   const line = snap ? `점검 시각: ${fmt(snap.at)} · 기간 ${snap.days}일 (${day(snap.start)}~${day(snap.end)})` : '';
   if (st && st.state === 'error') { el.classList.add('error'); el.textContent = st.code === 'TOO_SOON' ? `${st.message} ${line}` : `광고 점검 실패: ${st.message}`; return; }
@@ -439,6 +461,8 @@ function renderStatus(st) {
   if (st && st.warning) el.classList.add('error');
   el.textContent = snap ? `${st && st.warning ? st.warning + ' · ' : ''}${line} ${note}` : '';
 }
+
+startTicker();
 
 async function load() {
   const { adsSnapshots = [], adsStatus, settings = {}, adPlan = [], snapshots = [], trendsSnapshot = null } = await chrome.storage.local.get(['adsSnapshots', 'adsStatus', 'settings', 'adPlan', 'snapshots', 'trendsSnapshot']);

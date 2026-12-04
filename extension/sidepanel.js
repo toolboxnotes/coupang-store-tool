@@ -1,4 +1,5 @@
 // 사이드 패널 UI: 요약 / 문제 목록(처리 대상·무시 목록) / 변경 내역 / 설정
+import { progressHtml, startTicker } from './lib/progressui.js';
 import { ISSUE_DEFS, toCSV, productLinks, ignoreKey, ignoreEntry, applyIgnores, ignoredList, summarize, isIgnored, inquiryPayload, INQUIRY_FORM_URL, buildLinkIndex } from './lib/core.js';
 
 const $ = (id) => document.getElementById(id);
@@ -437,32 +438,44 @@ function openLink(e) {
 function renderStatus(st) {
   const el = $('status');
   el.className = 'status';
-  const stepText = (p) => (p ? (p.phase === 'list' ? `상품 목록·노출 상태 ${p.done}/${p.total || '?'} 페이지` : `상세 정보 ${p.done}/${p.total} 상품`) : '시작 중');
   const running = st && st.state === 'running';
   const paused = st && st.state === 'paused';
   $('stopBtn').hidden = !running;
   if (!running) { $('stopBtn').disabled = false; $('stopBtn').textContent = '중지'; }
   $('scanBtn').disabled = running;
+  $('scanBtn').textContent = running ? '점검 중…' : '지금 점검';
   $('scanBtn').hidden = paused;
   $('pauseBar').hidden = !paused;
   if (!st || st.state === 'idle') { el.textContent = '준비됨'; return; }
+  // 진행 표시: 1단계 상품 목록(페이지) → 2단계 상세 정보(상품)
+  const prog = (title, note) => {
+    const p = st.progress;
+    const step = p && p.phase === 'detail' ? 1 : 0;
+    return progressHtml({
+      title, note, paused,
+      steps: [{ label: '상품 목록·노출 상태', weight: 25 }, { label: '상세 정보', weight: 75 }],
+      step, done: p ? p.done : 0, total: p ? p.total : 0, unit: step ? '개 상품' : ' 페이지',
+      startedAt: running ? st.startedAt : null,
+    });
+  };
   if (running) {
-    el.classList.add('running');
-    el.textContent = `점검 중… ${stepText(st.progress)}${st.resumed ? ' (이어서)' : ''} · 중지해도 진행 상황은 저장됩니다`;
+    el.classList.add('running', 'has-prog');
+    el.innerHTML = prog(`상품 점검 중${st.resumed ? ' (이어서)' : ''}`, '중지해도 진행 상황은 저장됩니다.');
     return;
   }
   if (paused) {
-    el.classList.add('error');
+    el.classList.add('error', 'has-prog');
     const why = {
       STOPPED: '중지함', INTERRUPTED: '중간에 끊김 (브라우저 종료·절전·탭 닫힘 등)', AUTH: 'WING 로그인 필요 — 로그인 후 이어서 점검',
       RATE: 'WING이 요청을 잠시 막음 — 30분쯤 뒤 이어서 점검', NETWORK: '네트워크 오류 또는 일시 차단 — 잠시 뒤 이어서 점검', INJECT: 'WING 화면에서 실행 실패 — WING 로그인 확인',
     }[st.reason] || '멈춤';
-    el.textContent = `점검 멈춤: ${why} · 진행 ${stepText(st.progress)} (12시간 안에 이어서 점검 가능)`;
+    el.innerHTML = prog(`점검 멈춤: ${why}`, '12시간 안에 「이어서 점검」하면 멈춘 곳부터 계속합니다.');
     return;
   }
   if (st.state === 'error') { el.classList.add('error'); el.textContent = `점검 실패: ${st.message}`; return; }
   el.textContent = `마지막 점검 완료: ${fmt(st.at)}`;
 }
+startTicker();
 
 function rebuild() {
   view = current ? applyIgnores(current.rows, ignores, ignoreTypes) : [];

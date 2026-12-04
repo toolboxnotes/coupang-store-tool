@@ -63,9 +63,11 @@ async function adsReminder() {
 }
 
 let running = false;
+let scanStartedAt = null; // 이번 실행 시작 시각 (경과 시간 표시용)
 
 async function setStatus(status) {
-  await chrome.storage.local.set({ status: { ...status, at: new Date().toISOString() } });
+  const extra = status.state === 'running' && scanStartedAt ? { startedAt: scanStartedAt } : {};
+  await chrome.storage.local.set({ status: { ...status, ...extra, at: new Date().toISOString() } });
 }
 
 // 열려 있는 WING 탭을 사용하고, 없으면 백그라운드 탭을 열어 사용 (점검 후 자동으로 닫음)
@@ -131,6 +133,7 @@ async function inWing(state, func, args) {
 export async function runScan(trigger = 'manual', opts = {}) {
   if (running) return { ok: false, error: 'BUSY' };
   running = true;
+  scanStartedAt = new Date().toISOString();
   stopRequested = false;
   const s = await getSettings();
   const state = { tabId: null, opened: null };
@@ -272,7 +275,11 @@ function errorText(code) {
 // ── 광고 점검 (B1) ─────────────────────────────────────────
 const ADS_URL = 'https://advertising.coupang.com/marketing/dashboard/sales';
 let adsRunning = false;
-async function setAdsStatus(st) { await chrome.storage.local.set({ adsStatus: { ...st, at: new Date().toISOString() } }); }
+let adsStartedAt = null; // 이번 광고 점검 시작 시각 (경과 시간 표시용)
+async function setAdsStatus(st) {
+  const extra = st.state === 'running' && adsStartedAt ? { startedAt: adsStartedAt } : {};
+  await chrome.storage.local.set({ adsStatus: { ...st, ...extra, at: new Date().toISOString() } });
+}
 
 // 광고 API(/marketing/tetris-api 등)는 /marketing/ 화면에서만 동작함.
 // 새 「광고 홈」(/dashboard) 등 다른 화면에서 호출하면 500 오류(vendorMarket 없음) → /marketing/ 화면으로 이동해서 실행.
@@ -356,6 +363,7 @@ async function ensureMarketingPage(tab) {
 async function runAdsScan(days = 7) {
   if (adsRunning) return { ok: false, error: 'BUSY' };
   adsRunning = true;
+  adsStartedAt = new Date().toISOString();
   const s = await getSettings();
   let opened = null;
   try {

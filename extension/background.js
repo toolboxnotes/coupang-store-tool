@@ -2,9 +2,10 @@
 import { wingListPageInPage, wingDetailBatchInPage } from './lib/wing.js';
 import { adsScanInPage } from './lib/ads.js';
 import { adsApplyInPage } from './lib/adsWrite.js';
+import { adsReportListInPage, adsReportFileInPage } from './lib/adsReport.js';
 import { trendsInPage } from './lib/trends.js';
 import { categoriesFromRows, rowsHaveCategory, demoTrends, TRENDS_PAGE_URL } from './lib/trendcore.js';
-import { AD_PRODUCT_ISSUES, normalizeAds, demoAds, validateChange } from './lib/adcore.js';
+import { AD_PRODUCT_ISSUES, normalizeAds, demoAds, validateChange, pickKeywordReport, keywordReportMeta } from './lib/adcore.js';
 import { normalize, isInactive, applyFilterMembership, diagnose, summarize, diffSnapshots, demoScan, ISSUE_DEFS, isIgnored, applyIgnores } from './lib/core.js';
 
 const DEFAULT_SETTINGS = { autoScan: true, adsReminder: true, scanHour: 9, demoMode: false, pageSize: 50, delayMs: 2000, keepSnapshots: 7, notify: true, excludeInactive: true, collectDetail: true };
@@ -407,9 +408,15 @@ async function runAdsScan(days = 7) {
     adsSnapshots.push(snap);
     while (adsSnapshots.length > 30) adsSnapshots.shift();   // 변경 효과 비교용으로 30회분 보관
     await chrome.storage.local.set({ adsSnapshots });
+    // 광고 점검 뒤 1주일 안의 광고 보고서(예약 보고서 우선)를 이어서 불러옴 — 실패해도 점검 결과에는 영향 없음
+    let kwNote = '';
+    if (!s.demoMode && raw.stopped !== 'BLOCKED') {
+      const tab = await showAdsTabQuiet();
+      if (tab) { const k = await fetchKeywordReport(tab, s); if (k.ok && k.loaded) kwNote = ' · 키워드 보고서를 새로 불러왔습니다'; }
+    }
     const warn = raw.stopped === 'BLOCKED' ? '광고센터가 요청을 잠시 막아 일부만 조회했습니다. 30분쯤 뒤 다시 점검하세요.'
       : raw.detailRemaining ? `요청을 줄이기 위해 광고그룹 상세는 20개만 조회했습니다 (남은 ${raw.detailRemaining}개는 다음 점검 때).` : '';
-    await setAdsStatus({ state: 'done', warning: warn });
+    await setAdsStatus({ state: 'done', warning: warn, note: kwNote });
     return { ok: true };
   } catch (e) {
     const code = (e && e.code) || 'UNKNOWN';
@@ -427,6 +434,53 @@ async function runAdsScan(days = 7) {
   } finally {
     adsRunning = false;
     if (opened) chrome.tabs.remove(opened).catch(() => {});
+  }
+}
+
+// ── 키워드 보고서 자동 불러오기 ──
+// 광고센터 「요청한 보고서」 목록에서 1주일 안에 완료된 보고서(예약 보고서 우선)를 골라 파일을 받아 kwRaw 에 저장.
+// 엑셀 해석은 사이드 패널(xlsx 모듈)에서 함. 이미 불러온 보고서면 다시 받지 않음.
+async function showAdsTabQuiet() {
+  const tabs = await chrome.tabs.query({ url: 'https://advertising.coupang.com/*' });
+  return tabs.find((t) => isMarketingPage(t.url) && t.status === 'complete') || null;
+}
+async function fetchKeywordReport(tab, s, { force = false } = {}) {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms + Math.floor(Math.random() * 1500)));
+  try {
+    const [l] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: adsReportListInPage, args: [{ duration: 30, pageSize: 30 }] });
+    const list = l && l.result;
+    if (!list) return { ok: false, error: 'INJECT' };
+    if (list.error) return { ok: false, error: list.error };
+    const pick = pickKeywordReport(list.reports);
+    await chrome.storage.local.set({ kwAutoCheck: { at: new Date().toISOString(), found: !!pick, scheduled: list.reports.some((r) => r.schedule) } });
+    if (!pick) return { ok: true, loaded: false, reason: 'NONE' };
+    const { kwReport = null, kwRaw = null } = await chrome.storage.local.get(['kwReport', 'kwRaw']);
+    const have = (kwRaw && kwRaw.meta && kwRaw.meta.id) || (kwReport && kwReport.meta && kwReport.meta.id);
+    if (!force && have === String(pick.id)) return { ok: true, loaded: false, reason: 'SAME' };
+    await wait(Math.max(3000, s.adsDelayMs || 4000));
+    const [f] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: adsReportFileInPage, args: [{ id: pick.id }] });
+    const file = f && f.result;
+    if (!file) return { ok: false, error: 'INJECT' };
+    if (file.error) return { ok: false, error: file.error };
+    await chrome.storage.local.set({ kwRaw: { at: new Date().toISOString(), b64: file.b64, meta: keywordReportMeta(pick, { bytes: file.bytes, fileName: file.fileName || '' }) } });
+    return { ok: true, loaded: true };
+  } catch (e) { return { ok: false, error: (e && e.code) || 'INJECT' }; }
+}
+async function runKeywordReportFetch() {
+  if (adsRunning) return { ok: false, error: 'BUSY' };
+  const s = await getSettings();
+  if (s.demoMode) return { ok: false, error: 'DEMO' };
+  adsRunning = true;
+  const { adsStatus: before = null } = await chrome.storage.local.get('adsStatus');
+  try {
+    const tab = await showAdsTab();
+    return await fetchKeywordReport(tab, s, { force: false });
+  } catch (e) { return { ok: false, error: (e && e.code) || 'UNKNOWN' }; }
+  finally {
+    adsRunning = false;
+    // 로그인 대기 표시 등으로 바뀐 광고 점검 상태를 원래대로
+    const { adsStatus } = await chrome.storage.local.get('adsStatus');
+    if (adsStatus && adsStatus.state === 'running') await chrome.storage.local.set({ adsStatus: before || { state: 'idle' } });
   }
 }
 
@@ -620,6 +674,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: !running });
     }
     else if (msg.type === 'adsScan') sendResponse(await runAdsScan(Number(msg.days) || 7));
+    else if (msg.type === 'kwAutoLoad') sendResponse(await runKeywordReportFetch());
     else if (msg.type === 'adsApply') sendResponse(await runAdsApply(msg.changes));
     else if (msg.type === 'checkInquiries') sendResponse(await checkInquiries());
     else if (msg.type === 'trends') sendResponse(await runTrends({ codes: msg.codes, detail: msg.detail }));

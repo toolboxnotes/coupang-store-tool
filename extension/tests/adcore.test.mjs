@@ -231,3 +231,27 @@ console.log('v0.5.0 광고 테스트 통과');
   assert.equal(b.current.length, 0); assert.ok(!b.hasReport && !b.hasTrends);
   console.log('제외 키워드 추천 테스트 통과');
 }
+
+// ── 키워드 보고서 자동 불러오기: 1주일 안 완료 보고서 고르기 ──
+{
+  const { pickKeywordReport, keywordReportMeta, keywordReportLabel, reportAgeDays, KW_SCHEDULE_TITLE } = await import('../lib/adcore.js');
+  const now = Date.parse('2026-12-07T03:00:00Z'); // 한국 12-07 12시
+  assert.equal(reportAgeDays(20261207, now), 0);
+  assert.equal(reportAgeDays(20261130, now), 7);
+  const reps = [
+    { id: 'a', requestDate: 20261202, startDate: 20261123, endDate: 20261129, status: 'completed', reportType: 'PA', schedule: null },
+    { id: 'b', requestDate: 20261125, startDate: 20261116, endDate: 20261122, status: 'completed', reportType: 'PA', schedule: { title: KW_SCHEDULE_TITLE } },
+    { id: 'c', requestDate: 20261206, startDate: 20261129, endDate: 20261205, status: 'requested', reportType: 'PA', schedule: null },
+  ];
+  assert.equal(pickKeywordReport(reps, { now }).id, 'a');          // 예약 보고서는 1주일 지남, 진행 중 제외
+  reps.push({ id: 'd', requestDate: 20261201, startDate: 20261123, endDate: 20261129, status: 'completed', reportType: 'PA', schedule: { title: '다른 예약' } });
+  assert.equal(pickKeywordReport(reps, { now }).id, 'd');          // 1주일 안 예약 보고서 우선
+  reps.push({ id: 'e', requestDate: 20261201, startDate: 20261123, endDate: 20261129, status: 'COMPLETED', reportType: 'PA', schedule: { title: KW_SCHEDULE_TITLE } });
+  assert.equal(pickKeywordReport(reps, { now }).id, 'e');          // 이 도구의 예약 우선
+  assert.equal(pickKeywordReport([{ id: 'x', requestDate: 20261120, status: 'completed' }], { now }), null);
+  const meta = keywordReportMeta(reps[4]);
+  assert.equal(meta.ours, true);
+  assert.equal(meta.startDate, '2026-11-23');
+  assert.match(keywordReportLabel(meta, now), /^\[예약 보고서 · 자동\] 2026-11-23 ~ 2026-11-29 \(6일 전 생성\)$/);
+  console.log('키워드 보고서 자동 선택 테스트 통과');
+}

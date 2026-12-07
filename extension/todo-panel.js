@@ -59,8 +59,12 @@ async function render() {
   // 키워드 보고서 (저장된 보고서의 제외 추천)
   if (kwSummary && (!kwSummary.demo || settings.demoMode)) {
     if (kwSummary.keywords) items.push({ level: 1, text: `키워드 보고서 제외 추천 ${kwSummary.keywords}개 (${kwSummary.campaigns}개 캠페인, 낭비 광고비 ${won(kwSummary.wasteSpend)}) → 「광고 → 키워드 → 수정사항에 추가」`, go: 'ads' });
-    const kage = Math.floor((now - Date.parse(kwSummary.at)) / DAY);
-    if (kage >= 7) items.push({ level: 0, text: `키워드 보고서를 올린 지 ${kage}일 지났습니다 → 새 보고서 올리기`, go: 'ads' });
+    if (kwSummary.auto) {   // 광고센터에서 자동으로 불러온 보고서: 보고서 생성일 기준
+      if (kwSummary.reportAge > 7) items.push({ level: 0, text: `키워드 보고서가 ${kwSummary.reportAge}일 전 것입니다 → 광고 점검(또는 「최근 1주 보고서 불러오기」)으로 새 예약 보고서 불러오기`, go: 'ads' });
+    } else {
+      const kage = Math.floor((now - Date.parse(kwSummary.at)) / DAY);
+      if (kage >= 7) items.push({ level: 0, text: `키워드 보고서를 올린 지 ${kage}일 지났습니다 → 새 보고서 올리기 (보고서 예약을 걸면 자동으로 불러옵니다)`, go: 'ads' });
+    }
   } else if (last) items.push({ level: 0, text: '키워드 보고서를 올리면 제외 키워드를 추천합니다 → 「광고 → 키워드」', go: 'ads' });
 
   const pending = adPlan.filter((c) => c.selected).length;

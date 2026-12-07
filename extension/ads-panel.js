@@ -9,6 +9,7 @@ import {
   AD_FLAGS, AD_DEFAULTS, analyzeCampaigns, summarizeAds, adsCSV, adCampaignUrl, breakEvenRoas,
   aiSmartComparison, SERVING_HINTS, CHANGE_FIELDS, proposeChanges, negKeywordAdvice, PLAN_RULE_DEFAULTS, recentChangeIndex, budgetUse, evaluateEffects, EFFECT_LABELS, adProductIssues, validateChange, changeWarning, adEditUrl,
   parseCSV, parseKeywordReport, analyzeKeywords, negKeywordChanges, keywordsCSV, demoKeywordReport,
+  keywordReportLabel, reportAgeDays, KW_REPORT_MAX_DAYS,
 } from './lib/adcore.js';
 
 const $ = (id) => document.getElementById(id);
@@ -236,6 +237,31 @@ function renderAi() {
 $('kwOpenReport').addEventListener('click', () => chrome.tabs.create({ url: 'https://advertising.coupang.com/marketing-reporting/billboard/reports/pa', active: true }));
 $('kwInsight').addEventListener('click', () => chrome.tabs.create({ url: 'https://advertising.coupang.com/marketing-reporting/insights', active: true }));
 $('kwDemo').addEventListener('click', () => loadKeywordTable(demoKeywordReport(), '데모 보고서'));
+// 광고센터 「요청한 보고서」에서 1주일 안의 보고서(예약 보고서 우선)를 바로 불러옴
+$('kwAuto').addEventListener('click', async () => {
+  const b = $('kwAuto');
+  b.disabled = true; $('kwInfo').textContent = '광고센터에서 1주일 안의 보고서를 찾는 중… (광고센터 탭이 열립니다)';
+  const r = await chrome.runtime.sendMessage({ type: 'kwAutoLoad' }).catch(() => null);
+  b.disabled = false;
+  if (!r) { $('kwInfo').textContent = '불러오지 못했습니다.'; return; }
+  if (r.ok && r.loaded) return; // kwRaw 저장 → load() 에서 해석
+  const why = r.ok ? { NONE: `1주일 안에 완료된 보고서가 없습니다. 광고센터 「보고서 예약 관리」의 예약(매주 월요일 생성)을 확인하거나 「광고보고서 열기」에서 보고서를 만드세요.`,
+    SAME: '이미 최신 보고서를 불러왔습니다.' }[r.reason]
+    : ({ ADS_AUTH: '광고센터 로그인이 필요합니다.', BLOCKED: '광고센터가 요청을 잠시 막았습니다. 30분쯤 뒤 다시 시도하세요.', BUSY: '광고 점검이 진행 중입니다. 끝난 뒤 다시 시도하세요.',
+      DEMO: '데모 모드에서는 불러오지 않습니다.', TOO_LARGE: '보고서가 너무 커서 불러오지 않았습니다. 기간·캠페인을 줄여 만드세요.' }[r.error] || `불러오지 못했습니다 (${r.error}).`);
+  if (why) { $('kwInfo').textContent = why; if (r.ok && r.reason === 'SAME') setTimeout(renderKeywords, 2500); }
+});
+// background 가 받아 둔 보고서 파일(xlsx, base64)을 해석
+function loadKwRaw(raw) {
+  if (!window.XLSX) throw new Error('엑셀 읽기 모듈을 불러오지 못했습니다');
+  const bin = atob(raw.b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const wb = window.XLSX.read(buf, { type: 'array' });
+  const sheets = wb.SheetNames.map((n) => window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }));
+  const table = sheets.find((t) => t.some((r) => r.some((c) => /키워드/.test(String(c))))) || sheets[0];
+  return loadKeywordTable(table, raw.meta.fileName || `광고 보고서 ${raw.meta.startDate}~${raw.meta.endDate}`, raw.meta);
+}
 $('kwFile').addEventListener('change', async () => {
   const f = $('kwFile').files[0];
   if (!f) return;
@@ -258,13 +284,14 @@ async function decodeText(file) {
   const utf = new TextDecoder('utf-8').decode(buf);
   return utf.includes('�') ? new TextDecoder('euc-kr').decode(buf) : utf;
 }
-function loadKeywordTable(table, name) {
+function loadKeywordTable(table, name, meta = null) {
   const parsed = parseKeywordReport(table);
-  if (parsed.error) { $('kwInfo').textContent = parsed.error; return; }
-  kw = { rows: parsed.rows, fileName: name, columns: parsed.columns, at: new Date().toISOString(), demo: name === '데모 보고서' };
+  if (parsed.error) { $('kwInfo').textContent = parsed.error; return false; }
+  kw = { rows: parsed.rows, fileName: name, columns: parsed.columns, at: new Date().toISOString(), demo: name === '데모 보고서', meta };
   // 올린 보고서를 저장 → 패널을 닫았다 열어도 캠페인 카드의 제외 추천·「오늘 할 일」에 계속 반영
   chrome.storage.local.set({ kwReport: JSON.parse(JSON.stringify(kw)) });
   renderKeywords();
+  return true;
 }
 $('kwFilter').addEventListener('change', renderKeywords);
 $('kwToPlan').addEventListener('click', async () => {
@@ -285,7 +312,9 @@ function renderKeywords() {
   const waste = kw.rows.filter((r) => r.flag === 'WASTE' && !r.alreadyExcluded);
   saveKwSummary(waste);
   const age = kw.at ? Math.floor((Date.now() - Date.parse(kw.at)) / 86400000) : 0;
-  $('kwInfo').textContent = `${kw.fileName}${kw.at ? ` (${age ? `${age}일 전` : '오늘'} 올림${age >= 7 ? ' · 새 보고서를 올리세요' : ''})` : ''}: 키워드 ${kw.rows.length}개 · 낭비 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 전환 기준 열: ${kw.columns.orders || '-'}`;
+  const head = kw.meta ? keywordReportLabel(kw.meta)
+    : `${kw.fileName}${kw.at ? ` (${age ? `${age}일 전` : '오늘'} 올림${age >= 7 ? ' · 새 보고서를 올리세요' : ''})` : ''}`;
+  $('kwInfo').textContent = `${head}: 키워드 ${kw.rows.length}개 · 낭비 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 전환 기준 열: ${kw.columns.orders || '-'}`;
   const f = $('kwFilter').value;
   const list = kw.rows.filter((r) => !f || (f === 'EXCLUDED' ? r.alreadyExcluded : r.flag === f));
   const lab = { WASTE: '낭비', LOSS: '손익분기 미달', GOOD: '우수' };
@@ -300,7 +329,8 @@ function saveKwSummary(waste) {
   if (!kw || !snap) return;
   const add = negKeywordChanges(kw.rows, rows);
   const pending = add.filter((c) => !plan.some((p) => p.key === c.key && p.to === c.to));
-  const sum = { at: kw.at, fileName: kw.fileName, demo: !!kw.demo, waste: waste.length, wasteSpend: waste.reduce((a, r) => a + r.spend, 0),
+  const sum = { at: kw.at, fileName: kw.fileName, auto: !!kw.meta, label: kw.meta ? keywordReportLabel(kw.meta) : '',
+    reportAge: kw.meta ? reportAgeDays(kw.meta.requestDate.replace(/-/g, '')) : null, demo: !!kw.demo, waste: waste.length, wasteSpend: waste.reduce((a, r) => a + r.spend, 0),
     campaigns: pending.length, keywords: pending.reduce((a, c) => a + c.to.split(', ').length, 0) };
   const key = JSON.stringify(sum);
   if (saveKwSummary.last === key) return;
@@ -310,7 +340,7 @@ function saveKwSummary(waste) {
 $('kwClear').addEventListener('click', async () => {
   if (!kw || !confirm('저장된 키워드 보고서를 지울까요?')) return;
   kw = null;
-  await chrome.storage.local.remove(['kwReport', 'kwSummary']);
+  await chrome.storage.local.remove(['kwReport', 'kwSummary', 'kwRaw']);
   $('kwInfo').textContent = '';
   renderKeywords(); renderList();
 });
@@ -486,14 +516,19 @@ function renderStatus(st) {
   if (st && st.state === 'error') { el.classList.add('error'); el.textContent = st.code === 'TOO_SOON' ? `${st.message} ${line}` : `광고 점검 실패: ${st.message}`; return; }
   const note = [snap && snap.demo ? '(데모 데이터)' : '', snap && snap.errors && snap.errors.length ? snap.errors.join(', ') : ''].filter(Boolean).join(' ');
   if (st && st.warning) el.classList.add('error');
-  el.textContent = snap ? `${st && st.warning ? st.warning + ' · ' : ''}${line} ${note}` : '';
+  el.textContent = snap ? `${st && st.warning ? st.warning + ' · ' : ''}${line} ${note}${st && st.note ? st.note : ''}` : '';
 }
 
 startTicker();
 
 async function load() {
-  const { adsSnapshots = [], adsStatus, settings = {}, adPlan = [], snapshots = [], trendsSnapshot = null, kwReport = null } = await chrome.storage.local.get(['adsSnapshots', 'adsStatus', 'settings', 'adPlan', 'snapshots', 'trendsSnapshot', 'kwReport']);
+  const { adsSnapshots = [], adsStatus, settings = {}, adPlan = [], snapshots = [], trendsSnapshot = null, kwReport = null, kwRaw = null } = await chrome.storage.local.get(['adsSnapshots', 'adsStatus', 'settings', 'adPlan', 'snapshots', 'trendsSnapshot', 'kwReport', 'kwRaw']);
   if (!kw && kwReport && kwReport.rows) kw = kwReport; // 저장된 키워드 보고서 복원
+  let kwRawErr = '';
+  if (kwRaw && kwRaw.b64) {   // 광고센터에서 자동으로 받은 새 보고서
+    try { if (!loadKwRaw(kwRaw)) kwRawErr = '자동으로 받은 보고서에서 키워드 열을 찾지 못했습니다. 「광고보고서 열기」에서 보고서 형식을 확인하세요.'; } catch (e) { kwRawErr = `자동으로 받은 보고서를 읽지 못했습니다: ${e.message}`; }
+    await chrome.storage.local.remove('kwRaw');
+  }
   trendKeywords = trendsSnapshot ? (trendsSnapshot.categories || []).flatMap((c) => (c.keywords || []).map((k, i) => ({ keyword: k, categoryName: c.name, categoryRank: i + 1 }))) : [];
   const lp = snapshots[snapshots.length - 1];
   productRows = lp ? lp.rows || [] : [];
@@ -506,7 +541,8 @@ async function load() {
   $('adMargin').value = margin;
   if (snap) $('adDays').value = String(snap.days || 7);
   render(); renderStatus(adsStatus); renderLog(); renderKeywords();
+  if (kwRawErr) $('kwInfo').textContent = kwRawErr;
 }
 
-chrome.storage.onChanged.addListener((c) => { if (c.adsSnapshots || c.adsStatus || c.snapshots || c.trendsSnapshot) load(); });
+chrome.storage.onChanged.addListener((c) => { if (c.adsSnapshots || c.adsStatus || c.snapshots || c.trendsSnapshot || (c.kwRaw && c.kwRaw.newValue)) load(); });
 load();

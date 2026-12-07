@@ -598,3 +598,46 @@ export function negKeywordAdvice(campaign, { kwRows = [], trendKeywords = [] } =
     hasTrends: trendKeywords.length > 0,
   };
 }
+
+// ── 키워드 보고서 자동 불러오기 (광고센터 보고서 목록에서 고르기) ──
+export const KW_REPORT_MAX_DAYS = 7;
+export const KW_SCHEDULE_TITLE = '주간 키워드 보고서 (coupang-store-tool)';
+// 20261202 → 'YYYY-MM-DD' / UTC ms
+export function reportDateStr(n) {
+  const s = String(n || '');
+  return /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '';
+}
+function reportDateMs(n) { const s = reportDateStr(n); return s ? Date.parse(s + 'T00:00:00Z') : NaN; }
+// 오늘(한국 시간) 기준 n일 전 요청된 보고서인지
+export function reportAgeDays(n, now = Date.now()) {
+  const t = reportDateMs(n);
+  if (!Number.isFinite(t)) return Infinity;
+  const today = Date.parse(new Date(now + 9 * 3600000).toISOString().slice(0, 10) + 'T00:00:00Z');
+  return Math.round((today - t) / 86400000);
+}
+// 1주일 안에 완료된 보고서 중 고르기: 예약 보고서(이 도구의 예약 > 다른 예약) 우선, 그다음 최신 요청
+export function pickKeywordReport(reports, { now = Date.now(), maxDays = KW_REPORT_MAX_DAYS } = {}) {
+  const ok = (reports || []).filter((r) => r && r.id && String(r.status || '').toLowerCase() === 'completed'
+    && (!r.reportType || r.reportType === 'PA') && reportAgeDays(r.requestDate, now) <= maxDays);
+  const rank = (r) => (r.schedule ? (r.schedule.title === KW_SCHEDULE_TITLE ? 2 : 1) : 0);
+  ok.sort((a, b) => (b.requestDate - a.requestDate) || (rank(b) - rank(a)) || ((b.endDate || 0) - (a.endDate || 0)));
+  const sched = ok.filter((r) => r.schedule);
+  return (sched.length && reportAgeDays(sched[0].requestDate, now) <= maxDays ? sched[0] : ok[0]) || null;
+}
+// 저장·표시용 정보 (캠페인 이름 등은 저장하지 않음)
+export function keywordReportMeta(r, extra = {}) {
+  return {
+    id: String(r.id), requestDate: reportDateStr(r.requestDate), startDate: reportDateStr(r.startDate), endDate: reportDateStr(r.endDate),
+    dateGroup: r.dateGroup || '', clickOnly: !!r.excludeIfNoClickCount, campaignCount: r.campaignCount || 0,
+    scheduled: !!r.schedule, scheduleTitle: r.schedule ? r.schedule.title || '' : '', ours: !!(r.schedule && r.schedule.title === KW_SCHEDULE_TITLE),
+    ...extra,
+  };
+}
+// 패널 표시: [예약 보고서 · 자동] 2026-11-30 ~ 2026-12-06 (12-07 생성)
+export function keywordReportLabel(meta, now = Date.now()) {
+  if (!meta) return '';
+  const src = meta.scheduled ? '예약 보고서' : '요청한 보고서';
+  const age = reportAgeDays(meta.requestDate.replace(/-/g, ''), now);
+  const ageTxt = age === 0 ? '오늘 생성' : `${age}일 전 생성`;
+  return `[${src} · 자동] ${meta.startDate} ~ ${meta.endDate} (${ageTxt}${age > KW_REPORT_MAX_DAYS ? ' · 1주일 지남' : ''})`;
+}

@@ -287,7 +287,13 @@ function reqCard(q, done) {
   const t = matchTicket(q, tickets);
   const [lab, cls] = REQ_STATE[st.state] || ['', ''];
   const row = rows.find((r) => String(r.vendorItemId) === String(q.vendorItemIds[0])) || { ...q, vendorItemId: q.vendorItemIds[0] };
-  const ids = q.kind === 'merge' ? `등록상품ID ${esc(q.sellerProductId)} · 요청 당시 노출상품ID ${esc(q.productIds.join(', '))}` : `옵션ID ${esc(q.vendorItemIds[0])} · 요청 당시 노출상품ID ${esc(q.productId || '-')}`;
+  // 현재 노출상품ID (최신 점검 기준)
+  const curPids = q.kind === 'merge'
+    ? [...new Set(rows.filter((r) => String(r.sellerProductId) === String(q.sellerProductId)).map((r) => r.productId).filter(Boolean))]
+    : (rows.find((r) => String(r.vendorItemId) === String(q.vendorItemIds[0])) || {}).productId;
+  const ids = q.kind === 'merge'
+    ? `등록상품ID ${esc(q.sellerProductId)} · 옵션 ${q.vendorItemIds.length}개<br>노출상품ID 요청 당시 ${esc(q.productIds.join(', ') || '-')} → 현재 ${esc((curPids || []).join(', ') || '-')}`
+    : `등록상품ID ${esc(q.sellerProductId)} · 옵션ID ${esc(q.vendorItemIds[0])}<br>노출상품ID 요청 당시 ${esc(q.productId || '-')} → 현재 ${esc(curPids || '-')}`;
   const vr = view.find((x) => x.key === row.key);
   return `<div class="item req ${done ? 'dim' : ''}">
     <div class="t">${esc(REQ_KIND[q.kind])} · ${esc(q.productName)}${q.itemName ? ' · ' + esc(q.itemName) : ''}</div>
@@ -304,7 +310,7 @@ function reqCard(q, done) {
 }
 function renderRequested() {
   const q = $('search').value.trim().toLowerCase();
-  const all = Object.values(requests).filter((x) => !x.closedAt && matchQuery({ ...x, vendorItemId: x.vendorItemIds.join(' ') }, q));
+  const all = Object.values(requests).filter((x) => !x.closedAt && matchQuery({ ...x, vendorItemId: x.vendorItemIds.join(' '), productId: x.productIds.join(' ') }, q));
   const rank = (x) => { const t = matchTicket(x, tickets); const st = requestStatus(x, current ? current.rows : []); return (t && t.status === 'pending' ? 0 : 2) + (st.state === 'STALE' ? 0 : 1); };
   const open = all.filter((x) => !x.doneAt).sort((a, b) => rank(a) - rank(b) || String(a.at).localeCompare(String(b.at)));
   const done = all.filter((x) => x.doneAt).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));

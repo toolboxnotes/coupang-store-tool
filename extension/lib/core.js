@@ -249,7 +249,11 @@ export function diffSnapshots(prev, curr) {
     if (!o) { changes.push({ type: 'NEW_ITEM', row: r }); continue; }
     // 노출상품ID 변경 = 결합/매칭 의심
     if (o.productId && r.productId && o.productId !== r.productId) {
-      changes.push({ type: 'PRODUCT_ID_CHANGED', row: r, from: o.productId, to: r.productId });
+      // 바뀐 뒤 아이템위너 아님(타사) = 다른 판매자 상품에 결합됐을 가능성 높음
+      const suspect = r.exposure === 'LOSER' && !r.selfLoser;
+      changes.push({ type: 'PRODUCT_ID_CHANGED', row: r, from: o.productId, to: r.productId, suspect });
+      r.pidChangedFrom = o.productId;
+      if (suspect) r.reasons = [...(r.reasons || []), `노출상품ID ${o.productId} → ${r.productId} 변경 후 아이템위너 아님 → 타사 상품에 결합됐을 가능성 높음`];
       if (!r.issues.includes('PRODUCT_ID_CHANGED')) {
         r.issues.push('PRODUCT_ID_CHANGED');
         r.issues.sort((a, b) => ISSUE_DEFS[b].level - ISSUE_DEFS[a].level);
@@ -385,6 +389,70 @@ export function mergeRequest(rows) {
     '모두 같은 브랜드·모델의 옵션(색상/사이즈/수량 차이)입니다. 확인 후 결합 부탁드립니다. 감사합니다.',
   ].join('\n');
   return { title, body, text: `${title}\n\n${body}` };
+}
+
+// ── 분리·결합 요청 관리 (요청 중 목록) ─────────────────────
+// 「분리/결합 요청 문의 작성」을 누르면 요청을 저장하고, 해당 문제는 「처리 대상」에서 「요청 중」으로 옮김.
+// 점검할 때마다 결과를 자동 판정: 노출상품ID가 바뀌거나 문제가 사라지면 완료, 14일이 지나도 그대로면 다시 문의 안내.
+// requests = { [요청키]: { key, kind, issue, at, sellerProductId, vendorItemIds, productId, productIds, productName, itemName, doneAt, ticket } }
+export const REQUEST_COVERS = { sep: ['LOSER', 'PRODUCT_ID_CHANGED'], merge: ['SPLIT', 'SELF_LOSER'] };
+export const REQUEST_STALE_DAYS = 14;
+export const requestKey = (kind, r) => (kind === 'merge' ? `merge|${r.sellerProductId}` : `sep|${r.vendorItemId || r.key}`);
+
+export function requestEntry(kind, rows, issue) {
+  const r0 = rows[0];
+  return {
+    key: requestKey(kind, r0), kind, issue: issue || (kind === 'merge' ? 'SPLIT' : 'LOSER'), at: new Date().toISOString(),
+    sellerProductId: r0.sellerProductId, vendorItemIds: rows.map((r) => r.vendorItemId),
+    productId: r0.productId || '', productIds: [...new Set(rows.map((r) => r.productId).filter(Boolean))],
+    productName: r0.productName, itemName: kind === 'merge' ? '' : r0.itemName,
+  };
+}
+
+// 요청 결과 판정 (최신 점검 행 기준)
+//  DONE: 분리됨(노출상품ID 바뀜) / 위너 회복 / 결합됨(노출상품ID 하나로)   GONE: 옵션이 목록에서 사라짐
+//  WAIT: 처리 대기 (14일 미만)   STALE: 14일이 지나도 그대로 → 다시 문의
+export function requestStatus(req, rows, now = Date.now()) {
+  const days = Math.floor((now - Date.parse(req.at)) / 86400000);
+  // 점검이 요청보다 먼저면 아직 판정할 수 없음 → 대기
+  if (req.kind === 'merge') {
+    const mine = rows.filter((r) => String(r.sellerProductId) === String(req.sellerProductId) && r.productId && !isInactive(r));
+    if (!mine.length) return { state: 'GONE', days, text: '등록상품이 점검 목록에서 사라짐 (삭제·판매중지)' };
+    const pids = new Set(mine.map((r) => r.productId));
+    if (pids.size <= 1) return { state: 'DONE', days, text: `결합됨: 노출상품ID ${[...pids][0]} 하나로 합쳐짐` };
+    return { state: days >= REQUEST_STALE_DAYS ? 'STALE' : 'WAIT', days, text: `아직 노출상품 ${pids.size}개로 나뉘어 있음` };
+  }
+  const vid = String(req.vendorItemIds[0]);
+  const r = rows.find((x) => String(x.vendorItemId) === vid);
+  if (!r) return { state: 'GONE', days, text: '옵션이 점검 목록에서 사라짐 (삭제·판매중지)' };
+  if (req.productId && r.productId && String(r.productId) !== String(req.productId)) return { state: 'DONE', days, text: `분리됨: 노출상품ID ${req.productId} → ${r.productId}${r.exposure === 'WINNER' ? ' (아이템위너)' : ''}` };
+  if (req.issue === 'LOSER' && r.exposure === 'WINNER') return { state: 'DONE', days, text: '아이템위너 회복' };
+  return { state: days >= REQUEST_STALE_DAYS ? 'STALE' : 'WAIT', days, text: r.exposure === 'LOSER' ? '아직 아이템위너 아님 · 같은 노출상품ID' : '아직 같은 노출상품ID' };
+}
+
+// 열린 요청(완료·닫힘 아님)이 있는 문제는 처리 대상에서 빼고 requestedIssues 로 옮김
+export function applyRequests(rows, requests = {}) {
+  const open = Object.values(requests).filter((q) => q && !q.doneAt && !q.closedAt);
+  if (!open.length) return rows.map((r) => ({ ...r, requestedIssues: [] }));
+  const byVid = new Set(open.filter((q) => q.kind === 'sep').map((q) => String(q.vendorItemIds[0])));
+  const bySid = new Set(open.filter((q) => q.kind === 'merge').map((q) => String(q.sellerProductId)));
+  return rows.map((r) => {
+    const cover = new Set([...(byVid.has(String(r.vendorItemId)) ? REQUEST_COVERS.sep : []), ...(bySid.has(String(r.sellerProductId)) ? REQUEST_COVERS.merge : [])]);
+    if (!cover.size) return { ...r, requestedIssues: [] };
+    const issues = r.issues.filter((i) => !cover.has(i));
+    return { ...r, issues, requestedIssues: r.issues.filter((i) => cover.has(i)), level: issues.length ? ISSUE_DEFS[issues[0]].level : 0 };
+  });
+}
+
+// 온라인 문의(helpseller, Zendesk) 상태
+export const TICKET_LABELS = { new: '접수됨', open: '처리 중', pending: '답변 필요 (쿠팡이 추가 정보 요청)', hold: '보류', solved: '답변 완료', closed: '종료' };
+// 요청 ↔ 문의 연결: 제목에 옵션ID(분리) 또는 등록상품ID(결합)가 들어 있고, 요청 하루 전 이후에 만든 문의 중 가장 최근
+export function matchTicket(req, tickets = []) {
+  const id = req.kind === 'merge' ? String(req.sellerProductId) : String(req.vendorItemIds[0]);
+  const from = Date.parse(req.at) - 86400000;
+  return tickets
+    .filter((t) => String(t.subject || '').includes(id) && Date.parse(t.created_at) >= from)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] || null;
 }
 
 const csvCell = (v) => {

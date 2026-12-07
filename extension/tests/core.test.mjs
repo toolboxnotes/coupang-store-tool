@@ -2,6 +2,7 @@
 import {
   normalize, applyFilterMembership, diagnose, summarize, diffSnapshots, toCSV, demoScan, isInactive,
   ignoreKey, ignoreEntry, applyIgnores, ignoredList, isIgnored, productLinks, buildLinkIndex, inquiryPayload, wingModifyUrl, separationRequest, mergeRequest,
+  requestKey, requestEntry, requestStatus, applyRequests, matchTicket,
 } from '../lib/core.js';
 import assert from 'node:assert/strict';
 
@@ -112,6 +113,40 @@ const tv = applyIgnores(b, {}, { NO_BRAND: { at: 'x' } });
 assert.ok(tv.every((r) => !r.issues.includes('NO_BRAND')));
 assert.equal(summarize(tv).ignored, summarize(b).counts.NO_BRAND);
 assert.ok(isIgnored({ vendorItemId: '1' }, 'MPN', {}, { MPN: {} }));
+
+// 분리·결합 요청 (요청 중)
+const loser = b.find((r) => r.issues.includes('LOSER'));
+const rq = requestEntry('sep', [loser], 'LOSER');
+assert.equal(rq.key, requestKey('sep', loser));
+const reqs = { [rq.key]: rq };
+const rv = applyRequests(b, reqs).find((r) => r.key === loser.key);
+assert.ok(!rv.issues.includes('LOSER') && rv.requestedIssues.includes('LOSER'), '요청 중인 문제는 처리 대상에서 빠짐');
+assert.equal(applyRequests(b, { [rq.key]: { ...rq, doneAt: 'x' } }).find((r) => r.key === loser.key).issues.includes('LOSER'), true, '완료된 요청은 숨기지 않음');
+assert.equal(requestStatus(rq, b).state, 'WAIT');
+const later = Date.parse(rq.at) + 15 * 86400000;
+assert.equal(requestStatus(rq, b, later).state, 'STALE');
+assert.equal(requestStatus(rq, b.map((r) => (r.key === loser.key ? { ...r, productId: '999' } : r))).state, 'DONE', '노출상품ID 바뀌면 분리 완료');
+assert.equal(requestStatus(rq, b.map((r) => (r.key === loser.key ? { ...r, exposure: 'WINNER' } : r))).state, 'DONE', '위너 회복');
+assert.equal(requestStatus(rq, b.filter((r) => r.key !== loser.key)).state, 'GONE');
+const split = b.find((r) => r.issues.includes('SPLIT'));
+const mq = requestEntry('merge', b.filter((r) => r.sellerProductId === split.sellerProductId), 'SPLIT');
+assert.equal(requestStatus(mq, b).state, 'WAIT');
+assert.equal(requestStatus(mq, b.map((r) => (r.sellerProductId === split.sellerProductId ? { ...r, productId: '777' } : r))).state, 'DONE', '노출상품ID 하나로 합쳐지면 결합 완료');
+assert.ok(applyRequests(b, { [mq.key]: mq }).filter((r) => r.sellerProductId === split.sellerProductId).every((r) => !r.issues.includes('SPLIT')));
+// 문의 연결: 제목에 옵션ID, 요청 하루 전 이후 문의
+const tks = [
+  { id: 1, subject: `[상이한 상품 분리 요청] 옵션ID ${loser.vendorItemId}`, status: 'old', created_at: '2020-01-01T00:00:00Z' },
+  { id: 2, subject: `[상이한 상품 분리 요청] 옵션ID ${loser.vendorItemId}`, status: 'pending', created_at: new Date().toISOString() },
+  { id: 3, subject: '다른 문의', status: 'open', created_at: new Date().toISOString() },
+];
+assert.equal(matchTicket(rq, tks).id, 2);
+assert.equal(matchTicket(mq, tks), null);
+// 노출상품ID 변경 후 아이템위너 아님 → 타사 결합 의심
+const pa = [{ ...loser, issues: [...loser.issues], productId: '111' }];
+const pb = [{ ...loser, issues: [...loser.issues], reasons: [] }];
+const pc = diffSnapshots(pa, pb).find((c) => c.type === 'PRODUCT_ID_CHANGED');
+assert.equal(pc.suspect, !loser.selfLoser);
+console.log('요청 중 테스트 통과');
 
 const csv = toCSV(a.filter((r) => r.issues.length));
 assert.ok(csv.startsWith('﻿') && csv.split('\r\n')[0].includes('상세 사유'));

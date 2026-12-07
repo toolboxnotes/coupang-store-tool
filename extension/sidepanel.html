@@ -44,6 +44,7 @@
     </div>
     <div class="seg">
       <button id="modeActive" class="on">처리 대상 <b id="cntActive">0</b></button>
+      <button id="modeRequested" title="분리·결합 요청 문의를 작성한 문제 (결과를 점검마다 자동 확인)">요청 중 <b id="cntRequested">0</b></button>
       <button id="modeIgnored">무시 목록 <b id="cntIgnored">0</b></button>
     </div>
     <div class="toolbar">
@@ -116,12 +117,13 @@
         <ol class="guide">
           <li>광고센터 → 광고보고서 → 「매출 성장 광고 보고서」에서 기간·캠페인을 고르고 <b>보고서 만들기</b></li>
           <li>「요청한 보고서」에서 완료된 파일(엑셀)을 <b>다운로드</b></li>
-          <li>아래에서 파일을 올리면 전환 없는 키워드를 찾아 <b>제외 키워드</b>를 추천합니다</li>
+          <li>아래에서 파일을 올리면 전환 없는 키워드를 찾아 <b>제외 키워드</b>를 추천합니다 (보고서는 저장되어 캠페인 카드·「오늘 할 일」에 계속 반영, 일주일마다 새로 올리세요)</li>
         </ol>
         <div class="toolbar">
           <input type="file" id="kwFile" accept=".xlsx,.xls,.csv,.txt" />
           <button id="kwOpenReport">광고보고서 열기 ↗</button>
           <button id="kwDemo">데모 보고서</button>
+          <button id="kwClear" title="저장된 키워드 보고서를 지웁니다">보고서 지우기</button>
         </div>
         <div id="kwInfo" class="muted"></div>
       </div>

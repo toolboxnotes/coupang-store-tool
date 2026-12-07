@@ -261,7 +261,9 @@ async function decodeText(file) {
 function loadKeywordTable(table, name) {
   const parsed = parseKeywordReport(table);
   if (parsed.error) { $('kwInfo').textContent = parsed.error; return; }
-  kw = { rows: parsed.rows, fileName: name, columns: parsed.columns };
+  kw = { rows: parsed.rows, fileName: name, columns: parsed.columns, at: new Date().toISOString(), demo: name === '데모 보고서' };
+  // 올린 보고서를 저장 → 패널을 닫았다 열어도 캠페인 카드의 제외 추천·「오늘 할 일」에 계속 반영
+  chrome.storage.local.set({ kwReport: JSON.parse(JSON.stringify(kw)) });
   renderKeywords();
 }
 $('kwFilter').addEventListener('change', renderKeywords);
@@ -281,7 +283,9 @@ function renderKeywords() {
   if (!renderKeywords.busy) { renderKeywords.busy = true; renderList(); renderKeywords.busy = false; }   // 캠페인 카드의 제외 추천 갱신
   $('kwToolbar').hidden = false;
   const waste = kw.rows.filter((r) => r.flag === 'WASTE' && !r.alreadyExcluded);
-  $('kwInfo').textContent = `${kw.fileName}: 키워드 ${kw.rows.length}개 · 낭비 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 전환 기준 열: ${kw.columns.orders || '-'}`;
+  saveKwSummary(waste);
+  const age = kw.at ? Math.floor((Date.now() - Date.parse(kw.at)) / 86400000) : 0;
+  $('kwInfo').textContent = `${kw.fileName}${kw.at ? ` (${age ? `${age}일 전` : '오늘'} 올림${age >= 7 ? ' · 새 보고서를 올리세요' : ''})` : ''}: 키워드 ${kw.rows.length}개 · 낭비 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 전환 기준 열: ${kw.columns.orders || '-'}`;
   const f = $('kwFilter').value;
   const list = kw.rows.filter((r) => !f || (f === 'EXCLUDED' ? r.alreadyExcluded : r.flag === f));
   const lab = { WASTE: '낭비', LOSS: '손익분기 미달', GOOD: '우수' };
@@ -291,8 +295,31 @@ function renderKeywords() {
   }).join('') || '<div class="empty">조건에 맞는 키워드가 없습니다</div>';
 }
 
+// 「오늘 할 일」용 요약: 수정사항에 아직 넣지 않은 제외 추천
+function saveKwSummary(waste) {
+  if (!kw || !snap) return;
+  const add = negKeywordChanges(kw.rows, rows);
+  const pending = add.filter((c) => !plan.some((p) => p.key === c.key && p.to === c.to));
+  const sum = { at: kw.at, fileName: kw.fileName, demo: !!kw.demo, waste: waste.length, wasteSpend: waste.reduce((a, r) => a + r.spend, 0),
+    campaigns: pending.length, keywords: pending.reduce((a, c) => a + c.to.split(', ').length, 0) };
+  const key = JSON.stringify(sum);
+  if (saveKwSummary.last === key) return;
+  saveKwSummary.last = key;
+  chrome.storage.local.set({ kwSummary: sum });
+}
+$('kwClear').addEventListener('click', async () => {
+  if (!kw || !confirm('저장된 키워드 보고서를 지울까요?')) return;
+  kw = null;
+  await chrome.storage.local.remove(['kwReport', 'kwSummary']);
+  $('kwInfo').textContent = '';
+  renderKeywords(); renderList();
+});
+
 // ── 수정 사항 ──
-async function savePlan() { await chrome.storage.local.set({ adPlan: plan }); }
+async function savePlan() {
+  await chrome.storage.local.set({ adPlan: plan });
+  if (kw) saveKwSummary(kw.rows.filter((r) => r.flag === 'WASTE' && !r.alreadyExcluded));
+}
 async function mergePlan(changes) {
   for (const c of changes) {
     const i = plan.findIndex((p) => p.key === c.key);
@@ -465,7 +492,8 @@ function renderStatus(st) {
 startTicker();
 
 async function load() {
-  const { adsSnapshots = [], adsStatus, settings = {}, adPlan = [], snapshots = [], trendsSnapshot = null } = await chrome.storage.local.get(['adsSnapshots', 'adsStatus', 'settings', 'adPlan', 'snapshots', 'trendsSnapshot']);
+  const { adsSnapshots = [], adsStatus, settings = {}, adPlan = [], snapshots = [], trendsSnapshot = null, kwReport = null } = await chrome.storage.local.get(['adsSnapshots', 'adsStatus', 'settings', 'adPlan', 'snapshots', 'trendsSnapshot', 'kwReport']);
+  if (!kw && kwReport && kwReport.rows) kw = kwReport; // 저장된 키워드 보고서 복원
   trendKeywords = trendsSnapshot ? (trendsSnapshot.categories || []).flatMap((c) => (c.keywords || []).map((k, i) => ({ keyword: k, categoryName: c.name, categoryRank: i + 1 }))) : [];
   const lp = snapshots[snapshots.length - 1];
   productRows = lp ? lp.rows || [] : [];
@@ -477,7 +505,7 @@ async function load() {
   plan = adPlan;
   $('adMargin').value = margin;
   if (snap) $('adDays').value = String(snap.days || 7);
-  render(); renderStatus(adsStatus); renderLog();
+  render(); renderStatus(adsStatus); renderLog(); renderKeywords();
 }
 
 chrome.storage.onChanged.addListener((c) => { if (c.adsSnapshots || c.adsStatus || c.snapshots || c.trendsSnapshot) load(); });

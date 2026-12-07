@@ -159,3 +159,12 @@ label.mini input[type=number]{width:46px}
 .prog-sub b{color:var(--accent)}.prog.paused .prog-sub b{color:var(--orange)}
 .prog-note{margin-top:4px;font-size:11px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){.spin,.prog-bar i{animation:none}}
+
+/* 요청 중 (분리·결합 요청 추적) */
+.reqbar{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}.reqbar button{flex:none}.reqbar .err{color:var(--red)}
+.reqsec{margin:14px 0 6px;font-weight:600;color:var(--muted);font-size:12px}
+.rst{display:inline-block;font-size:11px;border-radius:4px;padding:0 6px;background:var(--line);color:var(--text);white-space:nowrap}
+.rst.wait,.rst.tk-new,.rst.tk-open{background:#eaf2ff;color:var(--accent)}
+.rst.stale,.rst.tk-pending{background:#fff4e5;color:var(--orange);font-weight:600}
+.rst.done,.rst.tk-solved,.rst.tk-closed{background:#e8f5ee;color:var(--green)}
+.rst.gone,.rst.tk-hold{background:var(--line);color:var(--muted)}

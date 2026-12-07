@@ -1,6 +1,7 @@
 // 사이드 패널 UI: 요약 / 문제 목록(처리 대상·무시 목록) / 변경 내역 / 설정
 import { progressHtml, startTicker } from './lib/progressui.js';
-import { ISSUE_DEFS, toCSV, productLinks, ignoreKey, ignoreEntry, applyIgnores, ignoredList, summarize, isIgnored, inquiryPayload, INQUIRY_FORM_URL, buildLinkIndex } from './lib/core.js';
+import { ISSUE_DEFS, toCSV, productLinks, ignoreKey, ignoreEntry, applyIgnores, ignoredList, summarize, isIgnored, inquiryPayload, INQUIRY_FORM_URL, buildLinkIndex,
+  requestKey, requestEntry, requestStatus, applyRequests, matchTicket, TICKET_LABELS, REQUEST_STALE_DAYS } from './lib/core.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -14,7 +15,10 @@ const selected = new Set(); // 일괄 무시용 선택된 행 key
 let view = [];        // 무시가 적용된 행 (issues = 처리 대상, ignoredIssues = 무시됨)
 let viewSummary = null;
 let linkIndex = new Map(); // 노출상품ID → 노출 중인 옵션ID (쿠팡 링크용)
-let mode = 'active';  // 문제 목록 표시 모드: active(처리 대상) / ignored(무시 목록)
+let mode = 'active';  // 문제 목록 표시 모드: active(처리 대상) / requested(요청 중) / ignored(무시 목록)
+let requests = {};    // 분리·결합 요청 { 요청키: requestEntry + doneAt/result/closedAt }
+let tickets = [];     // 온라인 문의 목록 (inquiryTickets.list)
+let inquiryCheck = null; // 마지막 문의 상태 확인 결과
 let shown = 100;      // 표시 개수
 let adSpend = new Map(); // 옵션ID → { spend, sales, campaigns } (최근 광고 점검의 광고 중인 문제 상품)
 
@@ -36,10 +40,13 @@ function setMode(m) {
   mode = m; shown = 100; selected.clear();
   $('modeActive').classList.toggle('on', m === 'active');
   $('modeIgnored').classList.toggle('on', m === 'ignored');
+  $('modeRequested').classList.toggle('on', m === 'requested');
   renderIssues();
 }
+window.setIssueMode = setMode; // 요약 「오늘 할 일」에서 사용
 $('modeActive').addEventListener('click', () => setMode('active'));
 $('modeIgnored').addEventListener('click', () => setMode('ignored'));
+$('modeRequested').addEventListener('click', () => setMode('requested'));
 
 for (const [k, d] of Object.entries(ISSUE_DEFS)) $('issueFilter').insertAdjacentHTML('beforeend', `<option value="${k}">${esc(d.label)}</option>`);
 $('issueFilter').insertAdjacentHTML('beforeend', '<option value="__AD">광고 중인 문제 (광고비 발생)</option>');
@@ -97,6 +104,7 @@ $('exportBtn').addEventListener('click', () => {
   if (!current) return;
   const date = current.at.slice(0, 10);
   if (mode === 'active') download(`coupang-store-tool_${date}.csv`, toCSV(filteredRows()), 'text/csv;charset=utf-8');
+  else if (mode === 'requested') download(`coupang-store-tool_요청중_${date}.csv`, toCSV(view.filter((r) => r.requestedIssues.length).map((r) => ({ ...r, issues: r.requestedIssues, level: ISSUE_DEFS[r.requestedIssues[0]].level }))), 'text/csv;charset=utf-8');
   else download(`coupang-store-tool_무시목록_${date}.csv`, toCSV(filteredIgnored().map((e) => ({ ...e, issues: [e.issue], level: ISSUE_DEFS[e.issue].level }))), 'text/csv;charset=utf-8');
 });
 $('exportSample').addEventListener('click', () => {
@@ -212,6 +220,7 @@ function renderIssues() {
   const ign = filteredIgnored();
   $('cntActive').textContent = current ? view.filter((r) => r.issues.length).length : 0;
   $('cntIgnored').textContent = ignoredList(ignores, []).length + Object.keys(ignoreTypes).filter((t) => ISSUE_DEFS[t]).length;
+  $('cntRequested').textContent = Object.values(requests).filter((q) => !q.doneAt && !q.closedAt).length;
   // 일괄 무시 바 상태
   $('bulkBar').style.display = mode === 'active' && active.length ? '' : 'none';
   for (const k of [...selected]) if (!active.some((r) => r.key === k)) selected.delete(k);
@@ -224,6 +233,7 @@ function renderIssues() {
   $('ignoreType').disabled = !f;
   $('ignoreType').textContent = f ? `「${ISSUE_DEFS[f].label}」 항상 무시` : '이 유형 항상 무시';
   if (mode === 'active') renderActive(active);
+  else if (mode === 'requested') renderRequested();
   else renderIgnored(ign);
 }
 
@@ -239,6 +249,7 @@ function renderActive(rows) {
       ${r.reasons && r.reasons.length ? `<div class="reasons">${r.reasons.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
       <div class="hint">${esc(ISSUE_DEFS[r.issues[0]].hint)}</div>
       ${r.ignoredIssues.length ? `<div class="hint">🔕 무시 중: ${r.ignoredIssues.map((i) => esc(ISSUE_DEFS[i].label)).join(', ')}</div>` : ''}
+      ${r.requestedIssues && r.requestedIssues.length ? `<div class="hint">📨 요청 중: ${r.requestedIssues.map((i) => esc(ISSUE_DEFS[i].label)).join(', ')} → 「요청 중」 목록</div>` : ''}
       <div class="acts">${linkButtons(r)}${requestButtons(r)}<button class="ig" data-ignall="${esc(r.key)}" title="이 옵션의 현재 문제를 모두 무시">무시</button></div>
     </div>`).join('') + more(rows.length);
 }
@@ -266,6 +277,67 @@ function renderIgnored(list) {
     </div>`).join('') + more(list.length);
 }
 
+// ── 요청 중 (분리·결합 요청 추적) ──
+const REQ_KIND = { sep: '분리 요청', merge: '결합 요청' };
+const REQ_STATE = { WAIT: ['처리 대기', 'wait'], STALE: [`${REQUEST_STALE_DAYS}일 넘게 그대로 → 다시 문의 검토`, 'stale'], DONE: ['완료', 'done'], GONE: ['옵션 사라짐', 'gone'] };
+const ticketUrl = (t) => `https://helpseller.coupangcorp.com/hc/ko/requests/${t.id}`;
+function reqCard(q, done) {
+  const rows = current ? current.rows : [];
+  const st = done ? { state: q.result && q.result.state || 'DONE', text: (q.result && q.result.text) || '완료', days: Math.floor((Date.parse(q.doneAt) - Date.parse(q.at)) / 86400000) } : requestStatus(q, rows);
+  const t = matchTicket(q, tickets);
+  const [lab, cls] = REQ_STATE[st.state] || ['', ''];
+  const row = rows.find((r) => String(r.vendorItemId) === String(q.vendorItemIds[0])) || { ...q, vendorItemId: q.vendorItemIds[0] };
+  const ids = q.kind === 'merge' ? `등록상품ID ${esc(q.sellerProductId)} · 요청 당시 노출상품ID ${esc(q.productIds.join(', '))}` : `옵션ID ${esc(q.vendorItemIds[0])} · 요청 당시 노출상품ID ${esc(q.productId || '-')}`;
+  const vr = view.find((x) => x.key === row.key);
+  return `<div class="item req ${done ? 'dim' : ''}">
+    <div class="t">${esc(REQ_KIND[q.kind])} · ${esc(q.productName)}${q.itemName ? ' · ' + esc(q.itemName) : ''}</div>
+    <div class="ids">${ids}</div>
+    <div class="ids">요청 ${esc(fmt(q.at))} · ${done ? `${st.days}일 만에 ${esc(fmt(q.doneAt))} 확인` : `${st.days}일 경과`}${ISSUE_DEFS[q.issue] ? ` · 원래 문제: ${esc(ISSUE_DEFS[q.issue].label)}` : ''}</div>
+    <div><span class="rst ${cls}">${esc(lab)}</span> <span class="muted">${esc(st.text)}</span></div>
+    ${t ? `<div class="ids">온라인 문의 #${esc(t.id)}: <span class="rst tk-${esc(t.status)}">${esc(TICKET_LABELS[t.status] || t.status)}</span> · ${esc(fmt(t.updated_at))} 갱신</div>`
+      : `<div class="ids">온라인 문의: ${tickets.length ? '연결된 문의 없음 (제목에 ID가 없거나 아직 제출 전)' : '「문의 상태 확인」을 누르면 쿠팡 처리 상태를 가져옵니다'}</div>`}
+    <div class="acts">${linkButtons(row)}${t ? `<button class="lk" data-url="${esc(ticketUrl(t))}">문의 보기 ↗</button>` : ''}
+      ${!done && st.state === 'STALE' && vr ? `<button class="rq" data-req="${esc(q.kind)}" data-issue="${esc(q.issue)}" data-row="${esc(vr.key)}">다시 문의 작성</button>` : ''}
+      ${done ? `<button class="unig" data-reqdel="${esc(q.key)}">기록 삭제</button>`
+        : `<button class="unig" data-reqdone="${esc(q.key)}" title="해결된 것으로 표시하고 완료 목록으로 옮깁니다">완료로 표시</button><button class="unig" data-reqdel="${esc(q.key)}" title="제출하지 않았거나 잘못 누른 경우: 요청을 지우고 문제를 「처리 대상」으로 되돌립니다">요청 취소</button>`}
+    </div></div>`;
+}
+function renderRequested() {
+  const q = $('search').value.trim().toLowerCase();
+  const all = Object.values(requests).filter((x) => !x.closedAt && matchQuery({ ...x, vendorItemId: x.vendorItemIds.join(' ') }, q));
+  const rank = (x) => { const t = matchTicket(x, tickets); const st = requestStatus(x, current ? current.rows : []); return (t && t.status === 'pending' ? 0 : 2) + (st.state === 'STALE' ? 0 : 1); };
+  const open = all.filter((x) => !x.doneAt).sort((a, b) => rank(a) - rank(b) || String(a.at).localeCompare(String(b.at)));
+  const done = all.filter((x) => x.doneAt).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
+  const chk = inquiryCheck ? (inquiryCheck.ok ? `마지막 확인 ${fmt(inquiryCheck.at)} · 문의 ${inquiryCheck.count}건` : inquiryCheck.message) : '쿠팡 온라인 문의 처리 상태는 아직 확인하지 않았습니다';
+  const head = `<div class="reqbar"><button id="checkInq" class="primary">문의 상태 확인</button><span class="${inquiryCheck && !inquiryCheck.ok ? 'err' : 'muted'}">${esc(chk)}</span></div>
+    <div class="muted" style="margin:0 0 8px">「분리/결합 요청 문의 작성」을 누른 문제가 여기로 옮겨집니다. 점검할 때마다 노출상품ID·아이템위너 여부로 결과를 자동 확인합니다.</div>`;
+  if (!open.length && !done.length) { $('issueList').innerHTML = head + '<div class="empty">요청 중인 문제가 없습니다.<br>처리 대상 카드의 「분리 요청 문의 작성」·「결합 요청 문의 작성」을 누르면 여기에 표시됩니다.</div>'; bindReqBar(); return; }
+  $('issueList').innerHTML = head + (open.length ? open.map((x) => reqCard(x, false)).join('') : '<div class="empty">처리 대기 중인 요청이 없습니다</div>')
+    + (done.length ? `<div class="reqsec">요청 결과 (완료 ${done.length}건)</div>` + done.slice(0, 50).map((x) => reqCard(x, true)).join('') : '');
+  bindReqBar();
+}
+function bindReqBar() {
+  const b = $('checkInq');
+  if (!b) return;
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = '확인 중…';
+    await chrome.runtime.sendMessage({ type: 'checkInquiries' });
+    b.disabled = false; b.textContent = '문의 상태 확인';
+  };
+}
+async function saveRequests() { await chrome.storage.local.set({ requests }); }
+// 점검 결과로 요청 완료 판정 (요청 이후에 한 점검만 사용) → 완료 시각·결과 저장
+async function settleRequests() {
+  if (!current) return;
+  let changed = false;
+  for (const q of Object.values(requests)) {
+    if (q.doneAt || q.closedAt || Date.parse(current.at) <= Date.parse(q.at)) continue;
+    const st = requestStatus(q, current.rows);
+    if (st.state === 'DONE' || st.state === 'GONE') { q.doneAt = current.at; q.result = { state: st.state, text: st.text }; changed = true; }
+  }
+  if (changed) await saveRequests();
+}
+
 const more = (n) => (n > shown ? `<div class="more"><button id="moreBtn">더 보기 (총 ${n}건)</button></div>` : '');
 
 // ── 변경 내역 ──
@@ -279,7 +351,7 @@ function renderChanges() {
     switch (c.type) {
       case 'ISSUE_NEW': return `🔴 새 문제: ${ISSUE_DEFS[c.issue].label}`;
       case 'ISSUE_RESOLVED': return `🟢 해결됨: ${ISSUE_DEFS[c.issue].label}`;
-      case 'PRODUCT_ID_CHANGED': return `🟠 노출상품ID 변경: ${c.from} → ${c.to}`;
+      case 'PRODUCT_ID_CHANGED': return `${c.suspect ? '🔴' : '🟠'} 노출상품ID 변경: ${c.from} → ${c.to}${c.suspect ? ' · 타사 상품 결합 의심 (아이템위너 아님)' : ''}`;
       case 'NEW_ITEM': return '➕ 신규 옵션';
       default: return '➖ 사라진 옵션';
     }
@@ -300,17 +372,19 @@ function renderChanges() {
   const order = { PRODUCT_ID_CHANGED: 0, ISSUE_NEW: 1, ISSUE_RESOLVED: 2, NEW_ITEM: 3, REMOVED_ITEM: 4 };
   if (!ch.length) { $('changeList').innerHTML = '<div class="empty">조건에 맞는 변경 사항이 없습니다</div>'; return; }
   $('changeList').innerHTML = [...ch]
-    .sort((a, b) => (changeIgnored(a) - changeIgnored(b)) || order[a.type] - order[b.type])
+    .sort((a, b) => (changeIgnored(a) - changeIgnored(b)) || order[a.type] - order[b.type] || (!!b.suspect - !!a.suspect))
     .slice(0, 300).map((c) => {
       const ig = changeIgnored(c);
       const issue = issueOf(c);
       const vr = view.find((x) => x.key === c.row.key); // 현재 점검 기준 행 (요청서 버튼 판단용)
       let reqs = '';
-      if (c.type === 'PRODUCT_ID_CHANGED' && vr) {
+      const reqd = vr && ((requests[requestKey('sep', vr)] && !requests[requestKey('sep', vr)].doneAt) || (requests[requestKey('merge', vr)] && !requests[requestKey('merge', vr)].doneAt));
+      if (reqd) reqs = '<span class="rst wait">📨 요청 중</span>';
+      else if (c.type === 'PRODUCT_ID_CHANGED' && vr) {
         // 노출상품ID 변경: 옵션 분리 상태면 결합 요청, 아니면 분리 요청
         reqs = vr.issues.includes('SPLIT') || vr.issues.includes('SELF_LOSER')
-          ? `<button class="rq" data-req="merge" data-row="${esc(vr.key)}">결합 요청 문의 작성</button>`
-          : `<button class="rq" data-req="sep" data-row="${esc(vr.key)}">분리 요청 문의 작성</button>`;
+          ? `<button class="rq" data-req="merge" data-issue="SPLIT" data-row="${esc(vr.key)}">결합 요청 문의 작성</button>`
+          : `<button class="rq" data-req="sep" data-issue="PRODUCT_ID_CHANGED" data-row="${esc(vr.key)}">분리 요청 문의 작성</button>`;
       } else if (c.type === 'ISSUE_NEW' && vr) reqs = requestButtons(vr);
       const g = guide(c);
       return `
@@ -343,8 +417,9 @@ function linkButtons(r) {
 // 버튼 → 요청서를 클립보드에 복사 + 저장 → 온라인 문의 작성 화면을 열면 content/inquiry-fill.js 가 자동 입력
 function requestButtons(r) {
   const b = [];
-  if (r.issues.includes('LOSER')) b.push(`<button class="rq" data-req="sep" data-row="${esc(r.key)}" title="상이한 상품과 잘못 매칭된 경우: 온라인 문의를 열고 분리 요청서를 자동 입력합니다 (제출은 직접)">분리 요청 문의 작성</button>`);
-  if (r.issues.includes('SPLIT') || r.issues.includes('SELF_LOSER')) b.push(`<button class="rq" data-req="merge" data-row="${esc(r.key)}" title="옵션이 여러 상품 페이지로 나뉜 경우: 온라인 문의를 열고 결합 요청서를 자동 입력합니다 (제출은 직접)">결합 요청 문의 작성</button>`);
+  const sepIssue = r.issues.includes('LOSER') ? 'LOSER' : r.issues.includes('PRODUCT_ID_CHANGED') ? 'PRODUCT_ID_CHANGED' : '';
+  if (sepIssue) b.push(`<button class="rq" data-req="sep" data-issue="${sepIssue}" data-row="${esc(r.key)}" title="${sepIssue === 'LOSER' ? '상이한 상품과 잘못 매칭된 경우' : '노출상품ID가 바뀌어 다른 판매자 상품에 결합된 경우'}: 온라인 문의를 열고 분리 요청서를 자동 입력합니다 (제출은 직접). 요청 후 「요청 중」 목록에서 결과를 확인합니다">분리 요청 문의 작성</button>`);
+  if (r.issues.includes('SPLIT') || r.issues.includes('SELF_LOSER')) b.push(`<button class="rq" data-req="merge" data-issue="${r.issues.includes('SPLIT') ? 'SPLIT' : 'SELF_LOSER'}" data-row="${esc(r.key)}" title="옵션이 여러 상품 페이지로 나뉜 경우: 온라인 문의를 열고 결합 요청서를 자동 입력합니다 (제출은 직접). 요청 후 「요청 중」 목록에서 결과를 확인합니다">결합 요청 문의 작성</button>`);
   return b.join('');
 }
 async function copyRequest(btn) {
@@ -356,9 +431,11 @@ async function copyRequest(btn) {
   try { await navigator.clipboard.writeText(payload.text); } catch (e) { /* 클립보드 실패해도 자동 입력은 진행 */ }
   await chrome.storage.local.set({ pendingInquiry: payload });
   chrome.tabs.create({ url: INQUIRY_FORM_URL, active: true });
-  const old = btn.textContent;
-  btn.textContent = '문의 화면 여는 중… (클립보드에도 복사됨)';
-  setTimeout(() => (btn.textContent = old), 3000);
+  // 요청 기록 → 해당 문제는 「요청 중」으로 이동 (다시 문의하면 요청일만 갱신)
+  const entry = requestEntry(kind, rows, btn.dataset.issue);
+  const prev = requests[entry.key];
+  requests[entry.key] = prev && !prev.doneAt ? { ...prev, at: entry.at, again: (prev.again || 0) + 1 } : entry;
+  await saveRequests();
 }
 
 // ── 클릭 처리 (이벤트 위임): 무시 / 무시 해제 / 더 보기 / 링크 이동 ──
@@ -396,6 +473,14 @@ $('issueList').addEventListener('click', async (e) => {
   if (t.closest('.lk')) { openLink(e); return; } // 이동 버튼만 링크 열기
   const rq = t.closest('[data-req]'); // 요청서 복사
   if (rq) { await copyRequest(rq); return; }
+  const rd = t.closest('[data-reqdone]'); // 요청 완료로 표시
+  if (rd) { const q = requests[rd.dataset.reqdone]; if (q) { q.doneAt = new Date().toISOString(); q.result = { state: 'DONE', text: '직접 완료로 표시' }; await saveRequests(); } return; }
+  const rx = t.closest('[data-reqdel]'); // 요청 취소 / 기록 삭제
+  if (rx) {
+    const q = requests[rx.dataset.reqdel];
+    if (q && (q.doneAt || confirm('이 요청을 취소할까요? 문제가 다시 「처리 대상」에 표시됩니다.'))) { delete requests[rx.dataset.reqdel]; await saveRequests(); }
+    return;
+  }
   // 처리 대상 카드 빈 곳 클릭 → 체크박스 선택/해제 (텍스트 드래그 선택 중에는 무시)
   const card = t.closest('.item.pick');
   if (card && !(window.getSelection && String(window.getSelection()).length)) {
@@ -478,14 +563,17 @@ function renderStatus(st) {
 startTicker();
 
 function rebuild() {
-  view = current ? applyIgnores(current.rows, ignores, ignoreTypes) : [];
+  view = current ? applyRequests(applyIgnores(current.rows, ignores, ignoreTypes), requests) : [];
   linkIndex = buildLinkIndex(current ? current.rows : []);
   viewSummary = current ? summarize(view) : null;
   renderOverview(); renderIssues(); renderChanges();
 }
 
 async function load() {
-  const data = await chrome.storage.local.get(['snapshots', 'status', 'settings', 'ignores', 'ignoreTypes', 'adsSnapshots']);
+  const data = await chrome.storage.local.get(['snapshots', 'status', 'settings', 'ignores', 'ignoreTypes', 'adsSnapshots', 'requests', 'inquiryTickets', 'inquiryCheck']);
+  requests = data.requests || {};
+  tickets = (data.inquiryTickets && data.inquiryTickets.list) || [];
+  inquiryCheck = data.inquiryCheck || null;
   const ads = (data.adsSnapshots || [])[(data.adsSnapshots || []).length - 1];
   adSpend = new Map();
   for (const p of (ads && ads.products) || []) {
@@ -500,6 +588,7 @@ async function load() {
   ignores = data.ignores || {};
   ignoreTypes = data.ignoreTypes || {};
   renderStatus(data.status);
+  await settleRequests();
   rebuild();
   $('autoScan').checked = settings.autoScan !== false;
   $('adsReminder').checked = settings.adsReminder !== false;
@@ -514,6 +603,13 @@ async function load() {
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.adsSnapshots && !changes.snapshots) { load(); return; }
+  if ((changes.requests || changes.inquiryTickets || changes.inquiryCheck) && !changes.snapshots && !changes.status) {
+    if (changes.requests) requests = changes.requests.newValue || {};
+    if (changes.inquiryTickets) tickets = (changes.inquiryTickets.newValue && changes.inquiryTickets.newValue.list) || [];
+    if (changes.inquiryCheck) inquiryCheck = changes.inquiryCheck.newValue || null;
+    rebuild();
+    return;
+  }
   if ((changes.ignores || changes.ignoreTypes) && !changes.snapshots && !changes.status) {
     if (changes.ignores) ignores = changes.ignores.newValue || {};
     if (changes.ignoreTypes) ignoreTypes = changes.ignoreTypes.newValue || {};

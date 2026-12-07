@@ -549,6 +549,58 @@ async function runTrends(opts = {}) {
   }
 }
 
+// ── 온라인 문의 상태 확인 (helpseller.coupangcorp.com, Zendesk 기반) ──
+// 로그인된 문의 화면 안에서 「내 문의」 목록을 읽음 (읽기 전용). 결과는 inquiryTickets 에 저장.
+//  GET /api/v2/requests.json?sort_by=created_at&sort_order=desc&per_page=100
+const HELP_REQUESTS_URL = 'https://helpseller.coupangcorp.com/hc/ko/requests';
+async function helpTicketsInPage() {
+  try {
+    const out = [];
+    let url = '/api/v2/requests.json?sort_by=created_at&sort_order=desc&per_page=100';
+    for (let page = 0; url && page < 3; page++) {
+      const res = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
+      if (res.status === 401 || res.status === 403) return { error: 'AUTH', status: res.status };
+      const text = await res.text();
+      let j;
+      try { j = JSON.parse(text); } catch (e) { return { error: 'AUTH', status: res.status }; } // HTML = 로그인 화면
+      if (!res.ok) return { error: 'API', status: res.status };
+      for (const t of j.requests || []) out.push({ id: t.id, subject: t.subject, status: t.status, created_at: t.created_at, updated_at: t.updated_at });
+      url = j.next_page ? j.next_page.replace(/^https?:\/\/[^/]+/, '') : '';
+      if (url) await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { tickets: out };
+  } catch (e) { return { error: 'NETWORK', message: String(e) }; }
+}
+let ticketsRunning = false;
+async function checkInquiries() {
+  if (ticketsRunning) return { ok: false, error: 'BUSY' };
+  ticketsRunning = true;
+  let opened = null;
+  try {
+    let [tab] = await chrome.tabs.query({ url: 'https://helpseller.coupangcorp.com/*' });
+    if (!tab) { tab = await chrome.tabs.create({ url: HELP_REQUESTS_URL, active: false }); opened = tab.id; }
+    await waitTabComplete(tab.id);
+    tab = await chrome.tabs.get(tab.id);
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: helpTicketsInPage });
+    const r = (res && res.result) || { error: 'INJECT' };
+    if (r.error) {
+      const message = r.error === 'AUTH' ? '온라인 문의 화면에 로그인되어 있지 않습니다. WING → 온라인 문의를 한 번 열어 로그인한 뒤 다시 확인하세요.'
+        : r.error === 'INJECT' ? '온라인 문의 화면에서 실행하지 못했습니다.' : `문의 목록을 읽지 못했습니다 (${r.status || r.error}).`;
+      await chrome.storage.local.set({ inquiryCheck: { at: new Date().toISOString(), ok: false, message } });
+      return { ok: false, error: r.error, message };
+    }
+    await chrome.storage.local.set({ inquiryTickets: { at: new Date().toISOString(), list: r.tickets }, inquiryCheck: { at: new Date().toISOString(), ok: true, count: r.tickets.length } });
+    return { ok: true, count: r.tickets.length };
+  } catch (e) {
+    const message = `문의 상태 확인 실패: ${(e && e.message) || e}`;
+    await chrome.storage.local.set({ inquiryCheck: { at: new Date().toISOString(), ok: false, message } });
+    return { ok: false, message };
+  } finally {
+    ticketsRunning = false;
+    if (opened) chrome.tabs.remove(opened).catch(() => {});
+  }
+}
+
 // 사이드 패널에서 오는 메시지 처리
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // WING 탭의 수집 진행 상황 → 상태에 반영 (사이드 패널에 표시)
@@ -569,6 +621,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     else if (msg.type === 'adsScan') sendResponse(await runAdsScan(Number(msg.days) || 7));
     else if (msg.type === 'adsApply') sendResponse(await runAdsApply(msg.changes));
+    else if (msg.type === 'checkInquiries') sendResponse(await checkInquiries());
     else if (msg.type === 'trends') sendResponse(await runTrends({ codes: msg.codes, detail: msg.detail }));
     else if (msg.type === 'saveSettings') {
       await chrome.storage.local.set({ settings: { ...(await getSettings()), ...msg.settings } });

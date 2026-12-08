@@ -116,7 +116,7 @@ $('saveSettings').addEventListener('click', async () => {
     type: 'saveSettings',
     settings: {
       autoScan: $('autoScan').checked, adsReminder: $('adsReminder').checked, scanHour: Number($('scanHour').value), notify: $('notify').checked,
-      demoMode: $('demoMode').checked, delayMs: Math.max(3000, Number($('delayMs').value) || 3000), adsDelayMs: Math.max(5000, Number($('adsDelayMs').value) || 5000),
+      demoMode: $('demoMode').checked, delayMs: Math.max(2000, Number($('delayMs').value) || 3000), adsDelayMs: Math.max(5000, Number($('adsDelayMs').value) || 5000),
       excludeInactive: $('excludeInactive').checked, collectDetail: $('collectDetail').checked,
     },
   });
@@ -621,7 +621,7 @@ async function load() {
   $('demoMode').checked = !!settings.demoMode;
   $('excludeInactive').checked = settings.excludeInactive !== false;
   $('collectDetail').checked = settings.collectDetail !== false;
-  $('delayMs').value = Math.max(3000, settings.delayMs ?? 3000);
+  $('delayMs').value = Math.max(2000, settings.delayMs ?? 3000);
   $('adsDelayMs').value = Math.max(5000, settings.adsDelayMs ?? 5000);
 }
 

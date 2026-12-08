@@ -93,7 +93,7 @@ const DETAIL_BATCH = 10;             // 상세 정보 한 단계에 10개
 const DETAIL_MAX = 3000;             // 상세 정보: 판매중 상품 전부 조회 (안전 상한)
 const DETAIL_TTL = 3 * 86400000;     // 조회가 중간에 끊긴 상품은 3일 안에 조회한 값으로 채움
 // 요청 간격 (WING이 짧은 시간에 요청이 많으면 상품 상세 화면까지 막으므로 넉넉하게, 불규칙하게)
-const WING_MIN_GAP = 3000;
+const WING_MIN_GAP = 2000;   // 최소 2초 (기본값 3초)
 const wingGap = (s) => Math.max(WING_MIN_GAP, Number(s.delayMs) || WING_MIN_GAP);
 const rnd = (a, b) => a + Math.random() * (b - a);
 let paceSteps = 0, paceRestAt = 4 + Math.floor(Math.random() * 3);

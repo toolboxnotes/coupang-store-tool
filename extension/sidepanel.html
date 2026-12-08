@@ -210,7 +210,7 @@
     <label class="row"><input type="checkbox" id="excludeInactive" /> 판매중지 상품·판매불가 옵션 제외</label>
     <label class="row"><input type="checkbox" id="collectDetail" /> 상세 정보 수집 (노출상품ID·누락 속성·옵션 분리 감지, 판매중 상품만 · 시간이 더 걸림)</label>
     <label class="row"><input type="checkbox" id="demoMode" /> 데모 모드 (WING을 읽지 않고 샘플 데이터 사용)</label>
-    <label class="row">WING 요청 간격 <input type="number" id="delayMs" min="3000" step="500" /> ms <span class="muted">(최소 3초, 실제로는 1~2배 사이에서 불규칙하게 + 몇 단계마다 1분 정도 쉼)</span></label>
+    <label class="row">WING 요청 간격 <input type="number" id="delayMs" min="2000" step="500" /> ms <span class="muted">(기본 3초, 최소 2초. 실제 간격은 이 값의 약 0.7~2배 사이에서 불규칙하게, 몇 단계마다 30~60초 쉼. 3초보다 짧으면 점검 후 WING 상품 상세 화면이 한동안 안 열릴 수 있음)</span></label>
     <label class="row">광고센터 요청 간격 <input type="number" id="adsDelayMs" min="5000" step="500" /> ms</label>
     <div class="btns">
       <button id="saveSettings" class="primary">설정 저장</button>

@@ -209,7 +209,7 @@ function renderOverview() {
   if (current.demo) notes.push('(데모 데이터)');
   if (current.truncated) notes.push('상품이 많아 앞 200페이지만 읽었습니다');
   if (current.excluded) notes.push(`판매중지·판매불가 옵션 ${current.excluded}개 제외`);
-  if (current.detailTargets) notes.push(`상세 정보 새로 조회 ${current.detailCount}/${current.detailTargets}개 상품 (나머지는 3일 안에 조회한 값)`);
+  if (current.detailTargets) notes.push(`상세 수집 ${current.detailCount}/${current.detailTargets}개 상품`);
   if (current.filterErrors && current.filterErrors.length) notes.push(current.filterErrors.join(', '));
   $('snapInfo').textContent = `점검 시각: ${fmt(current.at)} ${notes.join(' / ')}`;
 }

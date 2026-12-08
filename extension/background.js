@@ -90,27 +90,34 @@ async function findOrOpenWingTab() {
 //  - 브라우저 종료·PC 절전 등으로 백그라운드가 멈추면 다음 실행 때 「멈춤」으로 표시
 const JOB_TTL = 12 * 3600000;        // 12시간이 지난 진행 상황은 버리고 처음부터
 const DETAIL_BATCH = 10;             // 상세 정보 한 단계에 10개
-const DETAIL_MAX = 150;              // 한 번 점검에서 새로 조회하는 상세 정보 최대 개수 (나머지는 저장해 둔 값 사용)
-const DETAIL_TTL = 3 * 86400000;     // 상세 정보(노출상품ID 등) 재사용 기간 3일 — 문제 있는 상품은 매번 다시 조회
+const DETAIL_MAX = 3000;             // 상세 정보: 판매중 상품 전부 조회 (안전 상한)
+const DETAIL_TTL = 3 * 86400000;     // 조회가 중간에 끊긴 상품은 3일 안에 조회한 값으로 채움
 // 요청 간격 (WING이 짧은 시간에 요청이 많으면 상품 상세 화면까지 막으므로 넉넉하게, 불규칙하게)
 const WING_MIN_GAP = 3000;
 const wingGap = (s) => Math.max(WING_MIN_GAP, Number(s.delayMs) || WING_MIN_GAP);
 const rnd = (a, b) => a + Math.random() * (b - a);
 let paceSteps = 0, paceRestAt = 4 + Math.floor(Math.random() * 3);
-// 단계 사이 쉬기: 기본 간격 × 1~2.2배, 4~6단계마다 45~90초 길게 쉼
-async function pace(s) {
-  await new Promise((r) => setTimeout(r, wingGap(s) * rnd(1, 2.2)));
-  if (++paceSteps >= paceRestAt) {
-    paceSteps = 0; paceRestAt = 4 + Math.floor(Math.random() * 3);
-    await new Promise((r) => setTimeout(r, rnd(45000, 90000)));
+// 오래 쉴 때 백그라운드가 꺼지지 않도록 20초마다 확장 API를 한 번씩 호출 (MV3 서비스 워커는 30초 동안 아무 일이 없으면 종료됨)
+async function restAlive(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, Math.min(20000, end - Date.now())));
+    await chrome.runtime.getPlatformInfo().catch(() => {});
   }
 }
-// 상세 조회 대상: 문제 있는 상품 → 저장된 상세가 없는 상품 → 오래된 순, 최대 DETAIL_MAX개
-function pickDetailTargets(list, cache, now = Date.now()) {
+// 단계 사이 쉬기: 기본 간격 × 1~2.2배, 4~6단계마다 30~60초 길게 쉼
+async function pace(s) {
+  await restAlive(wingGap(s) * rnd(1, 2.2));
+  if (++paceSteps >= paceRestAt) {
+    paceSteps = 0; paceRestAt = 4 + Math.floor(Math.random() * 3);
+    await restAlive(rnd(30000, 60000));
+  }
+}
+// 상세 조회 대상: 판매중 상품 전부. 순서는 문제 있는 상품 → 조회한 지 오래된 상품 (중간에 멈춰도 중요한 것부터 확인)
+function pickDetailTargets(list, cache) {
   const problem = (p) => (p.vendorInventoryItems || []).some((it) => it._status && (it._status.suppressed || it._status.displayStatus !== 'ITEM_WINNER'));
   return list.filter((p) => p.productStatus !== 'SUSPENDED')
     .map((p) => { const c = cache[String(p.vendorInventoryId)]; return { id: p.vendorInventoryId, prob: problem(p), at: c ? Date.parse(c.at) : 0 }; })
-    .filter((x) => x.prob || now - x.at > DETAIL_TTL)
     .sort((a, b) => (b.prob - a.prob) || (a.at - b.at))
     .slice(0, DETAIL_MAX).map((x) => x.id);
 }
@@ -215,7 +222,7 @@ export async function runScan(trigger = 'manual', opts = {}) {
         const ids = job.detailTargets.slice(job.detailDone, job.detailDone + DETAIL_BATCH);
         if (!ids.length) { job.stage = 'done'; break; }
         await pace(s);
-        const r = await inWing(state, wingDetailBatchInPage, { ids, delayMs: Math.round(wingGap(s) * 1.5) });
+        const r = await inWing(state, wingDetailBatchInPage, { ids, delayMs: Math.round(wingGap(s) * 1.2) });
         const fresh = {};
         for (const [pid, m] of Object.entries(r.details || {})) {
           const p = byId.get(String(pid));
@@ -235,13 +242,13 @@ export async function runScan(trigger = 'manual', opts = {}) {
         await saveJob(job);
         await setStatus({ state: 'running', trigger: job.trigger, progress: jobProgress(job) });
       }
-      // 이번에 조회하지 않은 상품은 저장해 둔 상세 정보(3일 안) 사용
+      // 조회가 중간에 끊겨 못 한 상품은 3일 안에 조회한 상세 정보로 채움
       if (s.collectDetail) {
         const { detailCache = {} } = await chrome.storage.local.get('detailCache');
         const live = new Set(job.list.map((p) => String(p.vendorInventoryId)));
         for (const p of job.list) {
           const c = detailCache[String(p.vendorInventoryId)];
-          if (!c) continue;
+          if (!c || Date.now() - Date.parse(c.at) > DETAIL_TTL) continue;
           for (const it of p.vendorInventoryItems || []) if (!it._detail && c.m[String(it.vendorItemId)]) it._detail = c.m[String(it.vendorItemId)];
         }
         // 사라진 상품의 상세 정보는 정리

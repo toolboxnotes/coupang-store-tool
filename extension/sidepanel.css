@@ -178,3 +178,8 @@ label.mini input[type=number]{width:46px}
   .rst.stale,.rst.tk-pending{background:rgba(240,140,0,.2);color:#f5b35c}
   .rst.done,.rst.tk-solved,.rst.tk-closed{background:rgba(43,154,102,.22);color:#4cc38a}
 }
+
+/* 바깥 링크: 마진율 계산기, 패널 아래 사용 방법·블로그 */
+.extlink{font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap}.extlink:hover{text-decoration:underline}
+.panelfoot{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;padding:14px 12px 18px;border-top:1px solid var(--line);font-size:12px}
+.panelfoot a{color:var(--muted);text-decoration:none}.panelfoot a:hover{color:var(--accent);text-decoration:underline}

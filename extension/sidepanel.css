@@ -121,13 +121,13 @@ label.mini input[type=number]{width:46px}
 #planRulesBox summary{cursor:pointer;font-weight:600}
 .rulenote{margin:4px 0 0 16px;padding:0;font-size:11.5px}.rulenote li{margin:2px 0}
 .mg input{width:52px;padding:1px 4px;margin:0 2px;font-size:12px}
-.eff{margin-top:4px;padding:4px 6px;border-radius:6px;background:var(--bg2,#f4f5f7)}.eff.BETTER{border-left:3px solid var(--green)}.eff.WORSE{border-left:3px solid var(--red)}.eff.SAME{border-left:3px solid var(--muted)}
+.eff{margin-top:4px;padding:4px 6px;border-radius:6px;background:var(--bg)}.eff.BETTER{border-left:3px solid var(--green)}.eff.WORSE{border-left:3px solid var(--red)}.eff.SAME{border-left:3px solid var(--muted)}
 .todo{margin:6px 0 10px}.todohead{font-weight:700;margin-bottom:4px}.todoitem{padding:7px 9px;margin:4px 0;border-radius:8px;background:var(--card,#fff);border:1px solid var(--line);font-size:13px}.todoitem[data-go]{cursor:pointer}.todoitem.l2{border-left:4px solid var(--red)}.todoitem.l1{border-left:4px solid var(--orange)}.todoitem.l0{border-left:4px solid var(--line)}
 .aiwrap summary{cursor:pointer}
 .tag.adtag{background:#fff1e6;color:#b45309;border:1px solid #f5c08a}
 .scanbtns{display:flex;gap:6px}.pausebar{display:flex;gap:6px;padding:0 12px 8px}.pausebar button{flex:1}
 .pausebar[hidden]{display:none}
-.negbox{margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg2,#f6f7f9)}
+.negbox{margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
 .neghead{font-weight:600;font-size:12.5px;margin:8px 0 3px}.neghead:first-child{margin-top:0}
 .chips span.hot{border-color:#e0a100;background:#fff7d6}.chips span.add{border-color:var(--red);color:var(--red)}.chips span.watch{border-color:var(--orange)}
 .chips .none{border:0}.negbadge{font-weight:600;color:var(--red);margin-left:4px}
@@ -168,3 +168,13 @@ label.mini input[type=number]{width:46px}
 .rst.stale,.rst.tk-pending{background:#fff4e5;color:var(--orange);font-weight:600}
 .rst.done,.rst.tk-solved,.rst.tk-closed{background:#e8f5ee;color:var(--green)}
 .rst.gone,.rst.tk-hold{background:var(--line);color:var(--muted)}
+
+/* 다크 모드: 밝은 배경을 고정으로 쓰던 표시들이 글자와 겹쳐 안 보이지 않도록 반투명 색으로 */
+@media (prefers-color-scheme:dark){
+  .chips span.hot{background:rgba(224,161,0,.22);color:#f5d36b}
+  .st.on{background:rgba(229,72,77,.2)}.st.off,.onoff.on{background:rgba(43,154,102,.22);color:#4cc38a}
+  .tag.adtag{background:rgba(240,140,0,.18);color:#f5b35c;border-color:rgba(240,140,0,.5)}
+  .rst.wait,.rst.tk-new,.rst.tk-open{background:rgba(47,107,255,.22);color:#8fb0ff}
+  .rst.stale,.rst.tk-pending{background:rgba(240,140,0,.2);color:#f5b35c}
+  .rst.done,.rst.tk-solved,.rst.tk-closed{background:rgba(43,154,102,.22);color:#4cc38a}
+}

@@ -6,10 +6,10 @@ export const AD_FLAGS = {
   LOSS:         { level: 3, label: '손익분기 미달', tip: '목표 ROAS를 손익분기 ROAS 이상으로 올리거나, 성과 나쁜 상품을 광고에서 제외하세요.' },
   NO_CONV:      { level: 3, label: '전환 없는 광고비', tip: '광고비만 쓰고 주문이 없습니다. 광고 중지 또는 상품 상세페이지·가격·리뷰를 점검하세요.' },
   BELOW_TARGET: { level: 2, label: '목표 ROAS 미달', tip: '자동 운영 학습 중인지 확인하고, 계속 미달이면 목표 ROAS 재설정 또는 상품 구성을 바꾸세요.' },
-  NO_IMP:       { level: 2, label: '노출 없음', tip: '켜져 있지만 노출이 없습니다. 예산·입찰 경쟁력·광고 상품 상태(품절·노출제한)를 확인하세요.' },
+  NO_IMP:       { level: 2, label: '노출 없음', tip: '켜져 있지만 노출이 없습니다. 예산·입찰 경쟁력·광고 상품 상태(품절·노출 제한)를 확인하세요.' },
   LOW_CTR:      { level: 1, label: '클릭률 낮음', tip: '대표 이미지·상품명·가격 경쟁력을 점검하세요.' },
   LOW_CVR:      { level: 1, label: '전환율 낮음', tip: '상세페이지·리뷰·가격·배송 조건을 점검하세요.' },
-  SCALE_UP:     { level: 0, label: '확대 후보', tip: '성과가 좋습니다. 일 예산 증액 또는 상품 추가를 검토하세요.' },
+  SCALE_UP:     { level: 0, label: '증액 검토', tip: '성과가 좋습니다. 일예산 증액 또는 상품 추가를 검토하세요.' },
 };
 
 // 기본 기준값 (설정에서 마진율만 바꿀 수 있음)
@@ -125,7 +125,7 @@ const csvCell = (v) => {
 
 // 캠페인 분석 CSV (엑셀용 BOM 포함)
 export function adsCSV(rows) {
-  const head = ['캠페인ID', '캠페인명', 'ON/OFF', '목표 ROAS(%)', '일 예산', '광고비', '광고 전환 매출', 'ROAS(%)', '노출수', '클릭수', '클릭률(%)', '전환 주문수', '전환율(%)', 'CPC', '진단', '제안'];
+  const head = ['캠페인ID', '캠페인명', 'ON/OFF', '목표 ROAS(%)', '일예산', '광고비', '광고 전환 매출', 'ROAS(%)', '노출수', '클릭수', '클릭률(%)', '전환 주문수', '전환율(%)', 'CPC', '진단', '제안'];
   const lines = [head.join(',')];
   for (const r of rows) {
     lines.push([
@@ -232,13 +232,13 @@ export const SERVING_HINTS = {
 };
 
 // ══════════════════════════════════════════════════════════════
-// 수정 사항(변경안) 만들기 — 자동 적용 대상: 일예산·목표 ROAS·ON/OFF / 제외 키워드는 복사 후 직접 입력
+// 수정사항(변경안) 만들기 — 자동 적용 대상: 일예산·목표 ROAS·ON/OFF / 제외 키워드는 복사 후 직접 입력
 // ══════════════════════════════════════════════════════════════
 export const CHANGE_FIELDS = {
   budget:     { label: '일예산', unit: '원', auto: true },
-  roasTarget: { label: '목표ROAS', unit: '%', auto: true },
+  roasTarget: { label: '목표 ROAS', unit: '%', auto: true },
   isActive:   { label: 'ON/OFF', unit: '', auto: true },
-  negKeywords: { label: '제외키워드추가', unit: '', auto: false },
+  negKeywords: { label: '제외 키워드 추가', unit: '', auto: false },
 };
 const round = (v, step) => Math.round(v / step) * step;
 const ceil = (v, step) => Math.ceil(v / step) * step;
@@ -366,7 +366,7 @@ export function proposeChanges(rows, opts = {}) {
     // 4) 확대 여지
     if (f.includes('SCALE_UP')) {
       if (r.budget && use != null && use >= 90) {
-        add(r, 'budget', r.budget, round(r.budget * (1 + o.budgetStep / 100), 1000), `ROAS ${r.roas}% (손익분기 ${be}%의 1.3배 이상, 전환 ${r.orders}건)${useTxt} → 예산이 노출을 막고 있음. 일예산 ${o.budgetStep}% 증액`);
+        add(r, 'budget', r.budget, round(r.budget * (1 + o.budgetStep / 100), 1000), `ROAS ${r.roas}% (손익분기 ${be}%의 1.3배 이상, 전환 ${r.orders}건)${useTxt} → 예산이 부족해 노출이 제한됨. 일예산 ${o.budgetStep}% 증액`);
       } else if (r.groupId && r.roasTarget && use != null && use < 70) {
         const floor = ceil(be * 1.15, 10);
         const to = Math.max(floor, round(r.roasTarget * (1 - o.roasStep / 100), 10));
@@ -500,7 +500,7 @@ export function negKeywordChanges(kwRows, campaigns) {
 // 키워드 분석 CSV
 export function keywordsCSV(rows) {
   const head = ['캠페인ID', '캠페인명', '키워드', '판정', '이미 제외됨', '노출수', '클릭수', '광고비', '전환 주문수', '전환 매출', 'ROAS(%)', '클릭률(%)', '전환율(%)'];
-  const label = { WASTE: '낭비(전환 없음)', LOSS: '손익분기 미달', GOOD: '우수', '': '' };
+  const label = { WASTE: '전환 없음', LOSS: '손익분기 미달', GOOD: '효율 좋음', '': '' };
   const lines = [head.join(',')];
   for (const r of rows) {
     lines.push([r.campaignId, r.campaignName, r.keyword, label[r.flag], r.alreadyExcluded ? 'Y' : '', r.impressions, r.clicks, r.spend, r.orders, r.sales, r.roas, r.ctr, r.cvr].map(csvCell).join(','));

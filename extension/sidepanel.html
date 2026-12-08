@@ -130,19 +130,19 @@
         <div id="kwInfo" class="muted"></div>
       </div>
       <div class="toolbar" id="kwToolbar" hidden>
-        <select id="kwFilter"><option value="">전체 키워드</option><option value="WASTE">낭비(전환 없음)</option><option value="LOSS">손익분기 미달</option><option value="GOOD">우수</option><option value="EXCLUDED">이미 제외됨</option></select>
+        <select id="kwFilter"><option value="">전체 키워드</option><option value="WASTE">전환 없음(광고비만 지출)</option><option value="LOSS">손익분기 미달</option><option value="GOOD">효율 좋음</option><option value="EXCLUDED">이미 제외됨</option></select>
         <button id="kwToPlan" class="primary">제외 키워드 추가안 만들기</button>
         <button id="kwExport">CSV</button>
       </div>
       <div id="kwList" class="list"></div>
       <div class="box">
         <b>쿠팡 키워드 순위</b>
-        <p class="muted">내 상품 카테고리의 인기 검색어는 「키워드 트렌드」 탭에서 확인하세요 (WING 「쿠팡 인기 상품 검색」 기준). 광고센터 「광고 인사이트」는 테스트 서비스로 현재 계정에서는 선택할 수 있는 카테고리가 없습니다.</p>
+        <p class="muted">내 상품 카테고리의 인기 검색어는 「키워드 트렌드」 탭에서 확인하세요 (WING 「쿠팡 인기 상품 검색」 기준). 광고센터 「광고 인사이트」는 베타 서비스라 계정에 따라 카테고리를 고를 수 없을 수 있습니다.</p>
         <button id="kwInsight">광고 인사이트 열기 ↗</button>
       </div>
     </div>
 
-    <!-- 수정 사항 -->
+    <!-- 수정사항 -->
     <div class="sub" id="sub-plan" hidden>
       <div class="box warn">
         <b>⚠ 실제 광고 설정이 바뀝니다</b><br>
@@ -155,13 +155,13 @@
       <details class="box" id="planRulesBox">
         <summary>변경안 기준</summary>
         <div class="rules">
-          <label>목표 ROAS 1회 최대 상향 <input type="number" id="ruleRoasStep" min="5" max="100" step="5" /> %</label>
-          <label>일예산 1회 조정 폭 <input type="number" id="ruleBudgetStep" min="5" max="50" step="5" /> %</label>
-          <label>판단 최소 전환 주문 <input type="number" id="ruleMinOrders" min="0" max="100" step="1" /> 건</label>
-          <label>변경 후 대기 <input type="number" id="ruleCooldown" min="0" max="30" step="1" /> 일</label>
+          <label>목표 ROAS 한 번에 올릴 폭 <input type="number" id="ruleRoasStep" min="5" max="100" step="5" /> %</label>
+          <label>일예산 한 번에 바꿀 폭 <input type="number" id="ruleBudgetStep" min="5" max="50" step="5" /> %</label>
+          <label>판단에 필요한 최소 주문 <input type="number" id="ruleMinOrders" min="0" max="100" step="1" /> 건</label>
+          <label>변경 후 지켜볼 기간 <input type="number" id="ruleCooldown" min="0" max="30" step="1" /> 일</label>
           <label>새 캠페인 최적화 기간 <input type="number" id="ruleLearn" min="0" max="30" step="1" /> 일</label>
         </div>
-        <p class="muted">손익분기 ROAS = 100 ÷ 마진율 (광고 탭 「마진율」). 마진율은 광고비를 빼기 전 이익률(판매가 − 원가 − 수수료·배송비) ÷ 판매가 로 넣으세요.</p>
+        <p class="muted">손익분기 ROAS = 100 ÷ 마진율 (광고 탭 「마진율」). 마진율은 광고비를 빼기 전 기준으로 넣으세요: (판매가 − 원가 − 쿠팡 수수료 − 배송비) ÷ 판매가.</p>
         <ul class="muted rulenote">
           <li>목표 ROAS를 올리면 노출이 줄고 효율이 오르며, 내리면 노출이 늘어납니다 (반비례).</li>
           <li>일예산은 예산을 다 쓰는 캠페인(소진율 90% 이상)에서만 효과가 있습니다.</li>
@@ -195,7 +195,7 @@
       <div id="trStatus" class="status"></div>
     </div>
     <div class="toolbar" id="trToolbar" hidden>
-      <select id="trView"><option value="rec">추천 (보강할 키워드)</option><option value="cat">카테고리별 전체</option><option value="EXCLUDED">제외 키워드에 있음</option><option value="TOP">내 상품 상위권</option></select>
+      <select id="trView"><option value="rec">추천 (공략할 키워드)</option><option value="cat">카테고리별 전체</option><option value="EXCLUDED">제외 키워드에 있음</option><option value="TOP">내 상품 상위권</option></select>
       <button id="trExport">CSV</button>
     </div>
     <div id="trList" class="list"></div>
@@ -208,16 +208,16 @@
     <label class="row">점검 시각 <select id="scanHour"></select> 시</label>
     <label class="row"><input type="checkbox" id="notify" /> 새 문제 발견 시 알림</label>
     <label class="row"><input type="checkbox" id="excludeInactive" /> 판매중지 상품·판매불가 옵션 제외</label>
-    <label class="row"><input type="checkbox" id="collectDetail" /> 상세 정보 수집 (노출상품ID·누락 속성·옵션 분리 감지, 판매중 상품만 · 시간 더 걸림)</label>
+    <label class="row"><input type="checkbox" id="collectDetail" /> 상세 정보 수집 (노출상품ID·누락 속성·옵션 분리 감지, 판매중 상품만 · 시간이 더 걸림)</label>
     <label class="row"><input type="checkbox" id="demoMode" /> 데모 모드 (WING을 읽지 않고 샘플 데이터 사용)</label>
-    <label class="row">페이지 간 대기 <input type="number" id="delayMs" min="1500" step="100" /> ms</label>
+    <label class="row">WING 요청 간격 <input type="number" id="delayMs" min="1500" step="100" /> ms</label>
     <label class="row">광고센터 요청 간격 <input type="number" id="adsDelayMs" min="3000" step="500" /> ms</label>
     <div class="btns">
       <button id="saveSettings" class="primary">설정 저장</button>
       <button id="exportSample">원본 샘플 내보내기 (디버그용)</button>
       <button id="clearData" class="danger">로컬 데이터 삭제</button>
     </div>
-    <p class="muted">데이터는 이 PC의 Chrome에만 저장됩니다. 확장 프로그램은 WING 상품 목록을 읽기만 하며, 어떤 내용도 수정하거나 제출하지 않습니다.</p>
+    <p class="muted">데이터는 이 PC의 Chrome에만 저장됩니다. WING 상품 정보는 읽기만 하고 수정하지 않습니다. 광고 설정은 「수정사항」에서 직접 동의한 항목만 바뀌고, 온라인 문의는 자동 입력만 하며 제출은 직접 합니다.</p>
   </section>
 
   <footer class="panelfoot">

@@ -3,6 +3,7 @@ import {
   normalize, applyFilterMembership, diagnose, summarize, diffSnapshots, toCSV, demoScan, isInactive,
   ignoreKey, ignoreEntry, applyIgnores, ignoredList, isIgnored, productLinks, buildLinkIndex, inquiryPayload, wingModifyUrl, separationRequest, mergeRequest, mergePlan,
   requestKey, requestEntry, requestStatus, applyRequests, matchTicket,
+  josa,
 } from '../lib/core.js';
 import assert from 'node:assert/strict';
 
@@ -75,7 +76,7 @@ assert.ok(sep.body.includes('단독 노출상품'), '원래 노출상품ID를 �
 const sepBack = separationRequest(a1, { fromPid: '5550001' });
 assert.ok(sepBack.body.includes('원래 노출상품ID 5550001'), '노출상품ID가 바뀐 경우 원래 ID로 복구 요청');
 const mg = mergeRequest(rr);
-assert.ok(mg.title.includes('등록상품ID') && mg.title.includes(`노출상품ID ${mg.target}로 결합`), mg.title);
+assert.ok(mg.title.includes('등록상품ID') && mg.title.includes(`노출상품ID ${mg.target}${josa(mg.target, 'ro')} 결합`), mg.title);
 const other = mg.target === '7748870624' ? '8904324850' : '7748870624';
 assert.ok(mg.body.includes(`- 노출상품ID: ${mg.target}`) && mg.body.includes(`현재 노출상품ID ${other}`), mg.body);
 const mg2 = mergeRequest(rr, '8904324850');
@@ -162,3 +163,12 @@ const csv = toCSV(a.filter((r) => r.issues.length));
 assert.ok(csv.startsWith('﻿') && csv.split('\r\n')[0].includes('상세 사유'));
 console.log(csv.split('\r\n').slice(0, 3).join('\n'));
 console.log('모든 테스트 통과');
+
+// 숫자 뒤 조사
+{
+  const { josa } = await import('../lib/core.js');
+  assert.equal(josa('123', 'ro'), '으로'); assert.equal(josa('122', 'ro'), '로'); assert.equal(josa('127', 'ro'), '로'); assert.equal(josa('120', 'ro'), '으로');
+  assert.equal(josa('123', 'eul'), '을'); assert.equal(josa('125', 'eul'), '를'); assert.equal(josa('128', 'eun'), '은'); assert.equal(josa('129', 'eun'), '는');
+  assert.equal(josa('', 'ro'), '(으)로');
+  console.log('조사 테스트 통과');
+}

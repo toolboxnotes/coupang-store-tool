@@ -58,9 +58,9 @@ async function render() {
 
   // 키워드 보고서 (저장된 보고서의 제외 추천)
   if (kwSummary && (!kwSummary.demo || settings.demoMode)) {
-    if (kwSummary.keywords) items.push({ level: 1, text: `키워드 보고서 제외 추천 ${kwSummary.keywords}개 (${kwSummary.campaigns}개 캠페인, 낭비 광고비 ${won(kwSummary.wasteSpend)}) → 「광고 → 키워드 → 수정사항에 추가」`, go: 'ads' });
+    if (kwSummary.keywords) items.push({ level: 1, text: `키워드 보고서 제외 추천 ${kwSummary.keywords}개 (${kwSummary.campaigns}개 캠페인, 전환 없이 쓴 광고비 ${won(kwSummary.wasteSpend)}) → 「광고 → 키워드 → 수정사항에 추가」`, go: 'ads' });
     if (kwSummary.auto) {   // 광고센터에서 자동으로 불러온 보고서: 보고서 생성일 기준
-      if (kwSummary.reportAge > 7) items.push({ level: 0, text: `키워드 보고서가 ${kwSummary.reportAge}일 전 것입니다 → 광고 점검(또는 「최근 1주 보고서 불러오기」)으로 새 예약 보고서 불러오기`, go: 'ads' });
+      if (kwSummary.reportAge > 7) items.push({ level: 0, text: `키워드 보고서가 만들어진 지 ${kwSummary.reportAge}일 지났습니다 → 광고 점검(또는 「최근 1주 보고서 불러오기」)으로 새 예약 보고서 불러오기`, go: 'ads' });
     } else {
       const kage = Math.floor((now - Date.parse(kwSummary.at)) / DAY);
       if (kage >= 7) items.push({ level: 0, text: `키워드 보고서를 올린 지 ${kage}일 지났습니다 → 새 보고서 올리기 (보고서 예약을 걸면 자동으로 불러옵니다)`, go: 'ads' });
@@ -68,13 +68,13 @@ async function render() {
   } else if (last) items.push({ level: 0, text: '키워드 보고서를 올리면 제외 키워드를 추천합니다 → 「광고 → 키워드」', go: 'ads' });
 
   const pending = adPlan.filter((c) => c.selected).length;
-  if (pending) items.push({ level: 1, text: `적용하려고 선택한 수정사항 ${pending}개`, go: 'ads' });
+  if (pending) items.push({ level: 1, text: `적용할 수정사항 ${pending}개 선택됨 → 「광고 → 수정사항」에서 적용`, go: 'ads' });
   const eff = evaluateEffects(adApplyLog, adsSnapshots, { marginRate: margin, margins, waitDays: (settings.adPlanRules && settings.adPlanRules.cooldownDays) || 7 });
   const done = eff.filter((e) => ['BETTER', 'WORSE', 'SAME'].includes(e.status));
   const need = eff.filter((e) => e.status === 'NEED_SCAN');
   const worse = done.filter((e) => e.status === 'WORSE');
   if (worse.length) items.push({ level: 2, text: `변경 후 오히려 나빠진 캠페인 ${worse.length}개 → 되돌릴지 확인`, go: 'ads' });
-  if (need.length) items.push({ level: 1, text: `변경 효과 확인 가능 ${need.length}건 → 기간 「최근 7일」로 광고 점검`, go: 'ads' });
+  if (need.length) items.push({ level: 1, text: `변경 효과를 확인할 수 있는 항목 ${need.length}건 → 기간 「최근 7일」로 광고 점검`, go: 'ads' });
 
   items.sort((a, b) => b.level - a.level);
   $('todo').innerHTML = `<div class="todohead">오늘 할 일</div>` + (items.length

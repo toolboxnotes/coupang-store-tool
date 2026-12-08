@@ -36,16 +36,16 @@ export const REASON_LABELS = { LOW_IMP: '노출 낮음' };
 
 // 문제 유형 정의 (level: 3=심각, 2=주의, 1=참고)
 export const ISSUE_DEFS = {
-  SUPPRESSED:   { level: 3, label: '노출제한', hint: '아래 위반 사유를 수정한 뒤 수정 승인 요청 (WING 수정 버튼)' },
+  SUPPRESSED:   { level: 3, label: '노출 제한', hint: '아래 위반 사유를 수정한 뒤 수정 승인 요청 (WING 수정 버튼)' },
   ATTR:         { level: 3, label: '상품정보 수정필요', hint: '카테고리 기준에 맞게 옵션 구성·속성 정보 수정' },
   MOTA:         { level: 2, label: '옵션 필수속성 누락', hint: '옵션별 필수 속성(색상·사이즈·수량 등)을 입력 — 미입력 시 노출 낮음' },
   MPN:          { level: 2, label: 'GTIN/모델번호 누락', hint: '바코드(GTIN) 또는 모델번호(품번) 입력 — 미입력 시 노출 낮음' },
   LOSER:        { level: 2, label: '아이템위너 아님(타사)', hint: '동일 상품이면 가격·배송 점검, 상이한 상품이면 「분리 요청 문의 작성」' },
-  SELF_LOSER:   { level: 2, label: '자사 상품에 위너 뺏김', hint: '내 다른 상품과 같은 페이지에서 경쟁 중 → 중복 상품 정리 또는 결합 요청' },
+  SELF_LOSER:   { level: 2, label: '아이템위너 아님(내 다른 상품)', hint: '내 다른 상품과 같은 상품 페이지에서 경쟁 중 → 중복 상품 정리 또는 결합 요청' },
   SPLIT:        { level: 2, label: '옵션 분리됨', hint: '같은 등록상품의 옵션이 여러 노출상품으로 나뉨 → 「결합 요청 문의 작성」' },
   NO_BRAND:     { level: 1, label: '브랜드 누락', hint: '브랜드 입력 또는 규정에 맞게 「브랜드 없음」 표기' },
-  OUT_OF_STOCK: { level: 1, label: '재고 0', hint: '재고 보충 또는 판매중지 (잦은 품절은 노출 저하 원인)' },
-  PRODUCT_ID_CHANGED: { level: 2, label: '노출상품ID 변경', hint: '다른 상품페이지로 결합/매칭되었을 수 있음 → 분리 또는 결합 필요 여부 확인' },
+  OUT_OF_STOCK: { level: 1, label: '품절(재고 0)', hint: '재고 보충 또는 판매중지 (잦은 품절은 노출 저하 원인)' },
+  PRODUCT_ID_CHANGED: { level: 2, label: '노출상품ID 변경', hint: '다른 상품 페이지에 매칭됐을 수 있음 → 분리·결합이 필요한지 확인' },
 };
 
 // 여러 후보 키 중 첫 번째로 값이 있는 것 반환
@@ -174,7 +174,7 @@ export function diagnose(rows) {
     // 위반 사유 (카드·CSV 표시용)
     for (const v of r.violations) reasons.push((VIOLATION_LABELS[v.type] || v.type) + (v.reason ? ` · ${REASON_LABELS[v.reason] || v.reason}` : ''));
     if (r.missingAttrs.length) reasons.push('누락 속성: ' + r.missingAttrs.join(', '));
-    if (r.suppressedTypes.length) reasons.push('노출제한 사유: ' + r.suppressedTypes.join(', '));
+    if (r.suppressedTypes.length) reasons.push('노출 제한 사유: ' + r.suppressedTypes.join(', '));
     if (r.splitCount) reasons.push(`노출상품 ${r.splitCount}개로 분리`);
     r.reasons = [...new Set(reasons)];
 
@@ -348,6 +348,15 @@ export function inquiryPayload(kind, rows, opts = {}) {
 }
 const optLabel = (r) => `${r.vendorItemId}${r.itemName ? ` (${r.itemName})` : ''}`;
 const pageUrl = (pid) => (/^\d+$/.test(String(pid || '')) ? ` (https://www.coupang.com/vp/products/${pid})` : '');
+// 숫자(ID) 뒤 조사: 마지막 숫자를 읽는 소리로 받침 판단 (0 영·1 일·3 삼·6 육·7 칠·8 팔 → 받침 있음)
+export function josa(n, kind) {
+  const d = String(n ?? '').trim().slice(-1);
+  const batchim = /[013678]/.test(d), rieul = /[178]/.test(d);
+  if (!/\d/.test(d)) return { ro: '(으)로', eul: '을(를)', eun: '은(는)' }[kind];
+  if (kind === 'ro') return batchim && !rieul ? '으로' : '로';
+  if (kind === 'eul') return batchim ? '을' : '를';
+  return batchim ? '은' : '는';
+}
 
 // ── 온라인 문의 요청서 (A5 분리 / A6 결합) ──
 // 분리 요청: 어떤 옵션(옵션ID)을 어느 노출상품(노출상품ID)에서 분리할지, 분리 후 어떻게 할지(원래 노출상품ID로 복구 / 단독 노출상품)
@@ -371,10 +380,10 @@ export function separationRequest(r, opts = {}) {
     '',
     '■ 요청 사항',
     from
-      ? `- 옵션ID ${r.vendorItemId} 을(를) 노출상품ID ${pid} 에서 분리하여, 원래 노출상품ID ${from}${pageUrl(from)} 로 되돌려 주세요. (노출상품ID가 ${from} → ${pid} 로 바뀐 뒤 상이한 상품과 결합됨)`
-      : `- 옵션ID ${r.vendorItemId} 을(를) 노출상품ID ${pid} 에서 분리하여 단독 노출상품으로 노출해 주세요.`,
+      ? `- 옵션ID ${r.vendorItemId}${josa(r.vendorItemId, 'eul')} 노출상품ID ${pid}에서 분리해, 원래 노출상품ID ${from}${josa(from, 'ro')} 되돌려 주세요.${pageUrl(from)}\n  (노출상품ID가 ${from}에서 ${pid}${josa(pid, 'ro')} 바뀐 뒤 상이한 상품과 결합되었습니다.)`
+      : `- 옵션ID ${r.vendorItemId}${josa(r.vendorItemId, 'eul')} 노출상품ID ${pid}에서 분리해 단독 노출상품으로 노출해 주세요.`,
     '',
-    '상이한 점: (브랜드 / 모델번호 / 구성·수량 / 사양 중 다른 점을 구체적으로 적어주세요)',
+    '상이한 점: (브랜드 / 모델번호 / 구성·수량 / 사양 중 다른 점을 구체적으로 적어 주세요)',
     '',
     '증빙 자료(상품 사진, 상표권 등록증 등)를 첨부합니다.',
     '확인 후 분리 부탁드립니다. 감사합니다.',
@@ -404,10 +413,10 @@ export function mergePlan(rows, targetPid) {
 export function mergeRequest(rows, targetPid) {
   const r0 = rows[0];
   const plan = mergePlan(rows, targetPid);
-  const title = `[옵션 결합 요청] 등록상품ID ${r0.sellerProductId} · 노출상품ID ${plan.target || '(확인 필요)'}로 결합`;
+  const title = `[옵션 결합 요청] 등록상품ID ${r0.sellerProductId} · 노출상품ID ${plan.target || '(확인 필요)'}${josa(plan.target, 'ro')} 결합`;
   const body = [
     '안녕하세요.',
-    `동일한 상품의 옵션이 여러 노출상품(상품 페이지)으로 분리되어 있어, 노출상품ID ${plan.target} 로 결합을 요청드립니다.`,
+    `동일한 상품의 옵션이 여러 노출상품(상품 페이지)으로 나뉘어 있어, 노출상품ID ${plan.target}${josa(plan.target, 'ro')} 결합을 요청드립니다.`,
     '',
     `- 업체코드: ${r0.vendorId || '(업체코드)'}`,
     `- 등록상품ID: ${r0.sellerProductId}`,
@@ -418,7 +427,7 @@ export function mergeRequest(rows, targetPid) {
     `- 노출상품ID: ${plan.target}${pageUrl(plan.target)}`,
     `  현재 옵션: ${plan.keep.map(optLabel).join(', ') || '-'}`,
     '',
-    `■ 결합할 옵션 (노출상품ID ${plan.target} 로 이동)`,
+    `■ 결합할 옵션 (노출상품ID ${plan.target}${josa(plan.target, 'ro')} 이동)`,
     ...plan.move.map((r) => `- 옵션ID ${optLabel(r)} — 현재 노출상품ID ${r.productId}`),
     '',
     '모두 같은 브랜드·모델의 옵션(색상/사이즈/수량 차이)입니다. 확인 후 결합 부탁드립니다. 감사합니다.',

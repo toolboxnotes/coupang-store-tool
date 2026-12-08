@@ -1,6 +1,6 @@
 // 사이드 패널 「광고 → 인기 키워드」
 //  내 상품 카테고리(최신 상품 점검 결과) → WING 쿠팡 인기 상품 검색의 카테고리 인기 검색어 → 키워드별 상위 상품·내 상품 순위
-//  추천: 인기 검색어인데 내 상품이 순위 밖·하위권이거나 제외 키워드로 막혀 있는 키워드 (수요 큰 순)
+//  추천: 인기 검색어인데 내 상품이 순위 밖·하위권이거나 제외 키워드로 막혀 있는 키워드 (검색량 많은 순)
 import { categoriesFromRows, rowsHaveCategory, analyzeTrends, TREND_FLAGS, pvRange, trendsCSV, trendsKeywordUrl, TRENDS_PAGE_URL } from './lib/trendcore.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,7 +68,7 @@ function card(r, showCat) {
   const main = r.flags.find((f) => ['EXCLUDED', 'MISSING', 'LOW', 'TOP'].includes(f));
   const stats = d
     ? `판매 1위 상품 28일 조회수 ${pvRange(d.topPvLower, d.topPvUpper)} · 상위 10개 평균 ${num(d.avgPv10)} · 가격 중앙값 ${num(d.priceMedian)}원 · 평균 리뷰 ${num(d.avgReviews10)}`
-    : '상세 미조회 (「키워드별 상세」를 켜고 다시 조회)';
+    : '상세 조회 안 함 (「키워드별 상세」를 켜고 다시 조회)';
   const mine = d ? (d.myRank ? `내 상품 <b>${d.myRank}위</b>${d.myItem && d.myItem.productName ? ` · ${esc(d.myItem.productName)}` : ''}${r.myPrice ? ` · 내 가격 ${num(r.myPrice)}원` : ''}` : '내 상품 <b>60위 밖</b>') : '';
   return `<div class="item">
     <div class="kwrow"><span class="k">${esc(r.keyword)}${flags}</span><span class="ids">${showCat ? esc(r.categoryName) + ' ' : ''}인기 ${r.categoryRank}위</span></div>
@@ -88,8 +88,8 @@ function renderList() {
   let html = '';
   if (v === 'rec') {
     const list = analysis.recommend;
-    html = `<div class="trhead">보강 추천 ${list.length}개 <span class="muted">(제외 키워드 충돌 → 수요 큰 순)</span></div>`
-      + (list.map((r) => card(r, true)).join('') || '<div class="empty">보강할 키워드가 없습니다 (모두 내 상품 상위권)</div>');
+    html = `<div class="trhead">공략 추천 ${list.length}개 <span class="muted">(제외 키워드에 막힌 것 먼저 → 검색량 많은 순)</span></div>`
+      + (list.map((r) => card(r, true)).join('') || '<div class="empty">공략할 키워드가 없습니다 (모두 내 상품 상위권)</div>');
   } else if (v === 'cat') {
     for (const c of analysis.categories) {
       const list = analysis.keywords.filter((r) => r.categoryCode === c.code);

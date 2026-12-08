@@ -1,7 +1,7 @@
 // 사이드 패널 UI: 요약 / 문제 목록(처리 대상·무시 목록) / 변경 내역 / 설정
 import { progressHtml, startTicker } from './lib/progressui.js';
 import { ISSUE_DEFS, toCSV, productLinks, ignoreKey, ignoreEntry, applyIgnores, ignoredList, summarize, isIgnored, inquiryPayload, INQUIRY_FORM_URL, buildLinkIndex,
-  requestKey, requestEntry, requestStatus, mergePlan, applyRequests, matchTicket, TICKET_LABELS, REQUEST_STALE_DAYS } from './lib/core.js';
+  requestKey, requestEntry, requestStatus, mergePlan, applyRequests, matchTicket, TICKET_LABELS, REQUEST_STALE_DAYS, josa } from './lib/core.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -292,8 +292,8 @@ function reqCard(q, done) {
     ? [...new Set(rows.filter((r) => String(r.sellerProductId) === String(q.sellerProductId)).map((r) => r.productId).filter(Boolean))]
     : (rows.find((r) => String(r.vendorItemId) === String(q.vendorItemIds[0])) || {}).productId;
   const ids = q.kind === 'merge'
-    ? `등록상품ID ${esc(q.sellerProductId)} · 옵션 ${q.vendorItemIds.length}개${q.targetPid ? `<br><b>결합 기준 노출상품ID ${esc(q.targetPid)}</b> 로 결합 요청` : ''}<br>노출상품ID 요청 당시 ${esc(q.productIds.join(', ') || '-')} → 현재 ${esc((curPids || []).join(', ') || '-')}`
-    : `등록상품ID ${esc(q.sellerProductId)} · 옵션ID ${esc(q.vendorItemIds[0])}<br><b>노출상품ID ${esc(q.productId || '-')}</b> 에서 분리 요청${q.fromPid ? ` (원래 ${esc(q.fromPid)} 로 복구)` : ''}<br>노출상품ID 요청 당시 ${esc(q.productId || '-')} → 현재 ${esc(curPids || '-')}`;
+    ? `등록상품ID ${esc(q.sellerProductId)} · 옵션 ${q.vendorItemIds.length}개${q.targetPid ? `<br><b>결합 기준: 노출상품ID ${esc(q.targetPid)}</b>` : ''}<br>노출상품ID 요청 당시 ${esc(q.productIds.join(', ') || '-')} → 현재 ${esc((curPids || []).join(', ') || '-')}`
+    : `등록상품ID ${esc(q.sellerProductId)} · 옵션ID ${esc(q.vendorItemIds[0])}<br><b>노출상품ID ${esc(q.productId || '-')}</b>에서 분리 요청${q.fromPid ? ` (원래 노출상품ID ${esc(q.fromPid)}${josa(q.fromPid, 'ro')} 되돌리기)` : ''}<br>노출상품ID 요청 당시 ${esc(q.productId || '-')} → 현재 ${esc(curPids || '-')}`;
   const vr = view.find((x) => x.key === row.key);
   return `<div class="item req ${done ? 'dim' : ''}">
     <div class="t">${esc(REQ_KIND[q.kind])} · ${esc(q.productName)}${q.itemName ? ' · ' + esc(q.itemName) : ''}</div>
@@ -357,7 +357,7 @@ function renderChanges() {
     switch (c.type) {
       case 'ISSUE_NEW': return `🔴 새 문제: ${ISSUE_DEFS[c.issue].label}`;
       case 'ISSUE_RESOLVED': return `🟢 해결됨: ${ISSUE_DEFS[c.issue].label}`;
-      case 'PRODUCT_ID_CHANGED': return `${c.suspect ? '🔴' : '🟠'} 노출상품ID 변경: ${c.from} → ${c.to}${c.suspect ? ' · 타사 상품 결합 의심 (아이템위너 아님)' : ''}`;
+      case 'PRODUCT_ID_CHANGED': return `${c.suspect ? '🔴' : '🟠'} 노출상품ID 변경: ${c.from} → ${c.to}${c.suspect ? ' · 타사 상품 매칭 의심 (아이템위너 아님)' : ''}`;
       case 'NEW_ITEM': return '➕ 신규 옵션';
       default: return '➖ 사라진 옵션';
     }
@@ -443,7 +443,7 @@ async function copyRequest(btn) {
       const ans = prompt(`어느 노출상품ID로 결합할까요? (나머지 옵션이 이 상품 페이지로 옮겨집니다)\n\n${list}\n\n결합 기준 노출상품ID:`, plan.target);
       if (ans === null) return;
       const pid = ans.trim();
-      if (!plan.candidates.some((c) => c.pid === pid)) { alert(`노출상품ID ${pid} 은(는) 이 상품의 노출상품이 아닙니다. 후보 중에서 입력하세요.`); return; }
+      if (!plan.candidates.some((c) => c.pid === pid)) { alert(`노출상품ID ${pid}${josa(pid, 'eun')} 이 상품의 노출상품이 아닙니다. 후보 중에서 입력하세요.`); return; }
       opts.targetPid = pid;
     } else opts.targetPid = plan.target;
   } else {
@@ -555,7 +555,7 @@ function renderStatus(st) {
   $('scanBtn').textContent = running ? '점검 중…' : '지금 점검';
   $('scanBtn').hidden = paused;
   $('pauseBar').hidden = !paused;
-  if (!st || st.state === 'idle') { el.textContent = '준비됨'; return; }
+  if (!st || st.state === 'idle') { el.textContent = '대기 중'; return; }
   // 진행 표시: 1단계 상품 목록(페이지) → 2단계 상세 정보(상품)
   const prog = (title, note) => {
     const p = st.progress;

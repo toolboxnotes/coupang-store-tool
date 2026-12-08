@@ -147,7 +147,7 @@ function render() {
     ['ROAS', pct(s.roas), s.roas < s.breakEven ? 'red' : 'green', `손익분기 ${pct(s.breakEven)}`],
     ['전환 주문', `${s.orders.toLocaleString('ko-KR')}건`, '', `전환율 ${s.cvr}%`],
     ['클릭률', `${s.ctr}%`, '', `클릭 ${s.clicks.toLocaleString('ko-KR')}`],
-    ['개선 여지 광고비', won(s.wasted), s.wasted ? 'red' : '', '손익분기 미달·전환 없음'],
+    ['손해 보는 광고비', won(s.wasted), s.wasted ? 'red' : '', '손익분기 미달·전환 없음 캠페인'],
   ].map(([l, n, c, sub]) => `<div class="card ${c}"><div class="n" style="font-size:15px;white-space:nowrap">${n}</div><div class="l">${l}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>`).join('');
   $('adDaily').innerHTML = snap.daily.length ? `<table class="daily"><tr><th>날짜</th><th>광고비</th><th>전환 매출</th><th>주문</th><th>ROAS</th></tr>${
     snap.daily.map((d) => `<tr><td>${day(d.date)}</td><td>${d.spend.toLocaleString('ko-KR')}</td><td>${d.sales.toLocaleString('ko-KR')}</td><td>${d.orders}</td><td class="${d.roas < s.breakEven ? 'bad' : 'good'}">${d.roas}%</td></tr>`).join('')}</table>` : '';
@@ -165,7 +165,7 @@ function renderList() {
   $('adList').innerHTML = list.slice(0, 200).map((r) => { const be = r.breakEven; return `
     <div class="item">
       <div class="t">${esc(r.name)}${r.isAiSmart ? ' 🤖' : ''}<span class="onoff ${r.isActive ? 'on' : 'off'}">${r.isActive ? 'ON' : 'OFF'}</span></div>
-      <div class="ids">캠페인ID ${esc(r.id)} · 목표 ROAS ${r.roasTarget ? pct(r.roasTarget) : '-'} · 일 예산 ${r.budget ? won(r.budget) : '-'}${r.isActive && budgetUse(r, snap.days) != null ? ` · 예산 소진율 ${budgetUse(r, snap.days)}%` : ''}</div>
+      <div class="ids">캠페인ID ${esc(r.id)} · 목표 ROAS ${r.roasTarget ? pct(r.roasTarget) : '-'} · 일예산 ${r.budget ? won(r.budget) : '-'}${r.isActive && budgetUse(r, snap.days) != null ? ` · 예산 소진율 ${budgetUse(r, snap.days)}%` : ''}</div>
       <div class="ids mg">마진율 <input type="number" min="1" max="95" data-margin="${esc(r.id)}" value="${r.ownMargin ? r.marginRate : ''}" placeholder="${margin}" title="비워 두면 전체 마진율(${margin}%) 사용" />% · 손익분기 ROAS ${pct(be)}${r.ownMargin ? ' (캠페인 마진율)' : ''}</div>
       <div class="met">
         <span>광고비<b>${won(r.spend)}</b></span><span>전환 매출<b>${won(r.sales)}</b></span>
@@ -187,7 +187,7 @@ function renderList() {
 function renderAdProducts() {
   const box = $('adProdBox');
   if (!snap) { box.innerHTML = ''; return; }
-  if (!snap.products) { box.innerHTML = '<div class="box muted">광고 중인 문제 상품: 0.7.1 이후 광고 점검부터 확인됩니다.</div>'; return; }
+  if (!snap.products) { box.innerHTML = '<div class="box muted">광고 중인 문제 상품은 광고 점검을 한 번 더 하면 표시됩니다.</div>'; return; }
   const list = adProductIssues(snap, productRows);
   const note = snap.productIndexIncomplete ? `<div class="ids">AI 스마트 등 광고가 많은 캠페인은 광고 목록을 여러 번에 나눠 모읍니다 (남은 광고그룹 ${snap.productIndexIncomplete}개 → 다음 광고 점검 때 이어서).</div>` : '';
   if (!list.length) { box.innerHTML = `<div class="box"><b>광고 중인 문제 상품</b> <span class="muted">없음 (문제 옵션 ${snap.productTargets || 0}개 확인)</span>${note}</div>`; return; }
@@ -297,9 +297,9 @@ $('kwFilter').addEventListener('change', renderKeywords);
 $('kwToPlan').addEventListener('click', async () => {
   if (!kw) return;
   const add = negKeywordChanges(kw.rows, rows);
-  if (!add.length) { $('kwInfo').textContent = '추가할 제외 키워드가 없습니다 (낭비 키워드가 없거나 이미 제외됨)'; return; }
+  if (!add.length) { $('kwInfo').textContent = '추가할 제외 키워드가 없습니다 (전환 없는 키워드가 없거나 이미 제외됨)'; return; }
   await mergePlan(add);
-  $('kwInfo').textContent = `${add.length}개 캠페인에 제외 키워드 추가안을 만들었습니다 → 「수정 사항」 탭`;
+  $('kwInfo').textContent = `${add.length}개 캠페인에 제외 키워드 추가안을 만들었습니다 → 「수정사항」 탭`;
   showSub('plan');
 });
 $('kwExport').addEventListener('click', () => kw && download(`coupang-store-tool_키워드_${new Date().toISOString().slice(0, 10)}.csv`, keywordsCSV(kw.rows)));
@@ -314,10 +314,10 @@ function renderKeywords() {
   const age = kw.at ? Math.floor((Date.now() - Date.parse(kw.at)) / 86400000) : 0;
   const head = kw.meta ? keywordReportLabel(kw.meta)
     : `${kw.fileName}${kw.at ? ` (${age ? `${age}일 전` : '오늘'} 올림${age >= 7 ? ' · 새 보고서를 올리세요' : ''})` : ''}`;
-  $('kwInfo').textContent = `${head}: 키워드 ${kw.rows.length}개 · 낭비 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 전환 기준 열: ${kw.columns.orders || '-'}`;
+  $('kwInfo').textContent = `${head}: 키워드 ${kw.rows.length}개 · 전환 없는 키워드 ${waste.length}개 (광고비 ${won(waste.reduce((a, r) => a + r.spend, 0))}) · 주문 수 기준 열: ${kw.columns.orders || '-'}`;
   const f = $('kwFilter').value;
   const list = kw.rows.filter((r) => !f || (f === 'EXCLUDED' ? r.alreadyExcluded : r.flag === f));
-  const lab = { WASTE: '낭비', LOSS: '손익분기 미달', GOOD: '우수' };
+  const lab = { WASTE: '전환 없음', LOSS: '손익분기 미달', GOOD: '효율 좋음' };
   $('kwList').innerHTML = list.slice(0, 300).map((r) => {
     return `<div class="item"><div class="kwrow"><span class="k">${esc(r.keyword)}${r.flag ? `<span class="flag ${r.flag}">${lab[r.flag]}</span>` : ''}${r.alreadyExcluded ? '<span class="flag EX">제외됨</span>' : ''}</span><span>${won(r.spend)}</span>
       <span class="ids">${esc(r.campaignName || r.campaignId)} · 클릭 ${r.clicks} · 주문 ${r.orders} · ROAS ${r.spend ? r.roas + '%' : '-'}</span></div></div>`;
@@ -345,7 +345,7 @@ $('kwClear').addEventListener('click', async () => {
   renderKeywords(); renderList();
 });
 
-// ── 수정 사항 ──
+// ── 수정사항 ──
 async function savePlan() {
   await chrome.storage.local.set({ adPlan: plan });
   if (kw) saveKwSummary(kw.rows.filter((r) => r.flag === 'WASTE' && !r.alreadyExcluded));
@@ -388,13 +388,13 @@ $('planAuto').addEventListener('click', async () => {
     + (Object.keys(margins).length ? `<br><span class="muted">캠페인별 마진율 ${Object.keys(margins).length}개 적용</span>` : '');
 });
 $('planClear').addEventListener('click', async () => {
-  if (!plan.length || !confirm('수정 사항 목록을 비울까요? (광고 설정은 바뀌지 않습니다)')) return;
+  if (!plan.length || !confirm('수정사항 목록을 비울까요? (광고 설정은 바뀌지 않습니다)')) return;
   plan = []; lastResults = {}; await savePlan(); renderPlan();
 });
 
 function renderPlan() {
   renderPlanCount();
-  if (!plan.length) { $('planList').innerHTML = '<div class="empty">수정 사항이 없습니다.<br>「진단 결과로 변경안 만들기」, 키워드 탭의 「제외 키워드 추가안 만들기」, 또는 수정안 CSV 올리기로 추가하세요.</div>'; $('planApply').disabled = true; return; }
+  if (!plan.length) { $('planList').innerHTML = '<div class="empty">수정사항이 없습니다.<br>「진단 결과로 변경안 만들기」나 키워드 탭의 「제외 키워드 추가안 만들기」로 추가하세요.</div>'; $('planApply').disabled = true; return; }
   $('planApply').disabled = !plan.some((c) => c.selected && CHANGE_FIELDS[c.field].auto);
   $('planList').innerHTML = plan.map((c, i) => {
     const F = CHANGE_FIELDS[c.field];

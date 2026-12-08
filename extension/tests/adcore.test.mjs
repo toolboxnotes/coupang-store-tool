@@ -148,7 +148,7 @@ const neg = negKeywordChanges(kwRows, D.rows);
 console.log('제외 키워드 추가안', neg.map((c) => `${c.campaignName}: ${c.to}`));
 assert.equal(neg.find((c) => c.campaignName === 'AI 스마트').to, '무료 낚시');   // 중고는 이미 제외
 assert.equal(neg.find((c) => c.campaignName === '데모_적자캠페인').to, '집어등');
-assert.ok(keywordsCSV(kwRows).includes('낭비(전환 없음)'));
+assert.ok(keywordsCSV(kwRows).includes('전환 없음'));
 assert.ok(parseKeywordReport([['a', 'b'], ['1', '2']]).error);
 assert.equal(adEditUrl(1, 2, true), 'https://advertising.coupang.com/marketing/campaign/1/ad-group/2?goalType=SALES&adSelectionType=AUTO_SELECTION');
 // CSV 따옴표·줄바꿈

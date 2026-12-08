@@ -58,7 +58,7 @@ async function adsReminder() {
   if (now - last < 7 * 86400000 || now - adsReminderAt < 6 * 86400000) return;
   await chrome.storage.local.set({ adsReminderAt: now });
   chrome.notifications.create('ads-reminder', {
-    type: 'basic', iconUrl: 'icons/icon128.png', title: '광고 점검할 때입니다',
+    type: 'basic', iconUrl: 'icons/icon128.png', title: '광고 점검 알림',
     message: `마지막 광고 점검 후 ${Math.floor((now - last) / 86400000)}일 지났습니다. 사이드 패널 「광고 → 광고 점검」으로 이번 주 성과와 변경 효과를 확인하세요.`,
   });
 }
@@ -235,7 +235,7 @@ export async function runScan(trigger = 'manual', opts = {}) {
       const vs = summarize(applyIgnores(rows, ignores, ignoreTypes)); // 무시 제외 통계
       chrome.notifications.create(`sl-${snap.id}`, {
         type: 'basic', iconUrl: 'icons/icon128.png', title: 'coupang-store-tool: 새로운 문제 발견',
-        message: `새 문제 ${newBad.length}건 (노출제한 ${vs.counts.SUPPRESSED}, 아이템위너 아님 ${vs.counts.LOSER}). 확장 아이콘을 눌러 확인하세요.`,
+        message: `새 문제 ${newBad.length}건 (노출 제한 ${vs.counts.SUPPRESSED}, 아이템위너 아님 ${vs.counts.LOSER}). 확장 아이콘을 눌러 확인하세요.`,
       });
     }
     return { ok: true, id: snap.id };

@@ -1,7 +1,7 @@
 // 사이드 패널 UI: 요약 / 문제 목록(처리 대상·무시 목록) / 변경 내역 / 설정
 import { progressHtml, startTicker } from './lib/progressui.js';
 import { ISSUE_DEFS, toCSV, productLinks, ignoreKey, ignoreEntry, applyIgnores, ignoredList, summarize, isIgnored, inquiryPayload, INQUIRY_FORM_URL, buildLinkIndex,
-  requestKey, requestEntry, requestStatus, applyRequests, matchTicket, TICKET_LABELS, REQUEST_STALE_DAYS } from './lib/core.js';
+  requestKey, requestEntry, requestStatus, mergePlan, applyRequests, matchTicket, TICKET_LABELS, REQUEST_STALE_DAYS } from './lib/core.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -292,8 +292,8 @@ function reqCard(q, done) {
     ? [...new Set(rows.filter((r) => String(r.sellerProductId) === String(q.sellerProductId)).map((r) => r.productId).filter(Boolean))]
     : (rows.find((r) => String(r.vendorItemId) === String(q.vendorItemIds[0])) || {}).productId;
   const ids = q.kind === 'merge'
-    ? `등록상품ID ${esc(q.sellerProductId)} · 옵션 ${q.vendorItemIds.length}개<br>노출상품ID 요청 당시 ${esc(q.productIds.join(', ') || '-')} → 현재 ${esc((curPids || []).join(', ') || '-')}`
-    : `등록상품ID ${esc(q.sellerProductId)} · 옵션ID ${esc(q.vendorItemIds[0])}<br>노출상품ID 요청 당시 ${esc(q.productId || '-')} → 현재 ${esc(curPids || '-')}`;
+    ? `등록상품ID ${esc(q.sellerProductId)} · 옵션 ${q.vendorItemIds.length}개${q.targetPid ? `<br><b>결합 기준 노출상품ID ${esc(q.targetPid)}</b> 로 결합 요청` : ''}<br>노출상품ID 요청 당시 ${esc(q.productIds.join(', ') || '-')} → 현재 ${esc((curPids || []).join(', ') || '-')}`
+    : `등록상품ID ${esc(q.sellerProductId)} · 옵션ID ${esc(q.vendorItemIds[0])}<br><b>노출상품ID ${esc(q.productId || '-')}</b> 에서 분리 요청${q.fromPid ? ` (원래 ${esc(q.fromPid)} 로 복구)` : ''}<br>노출상품ID 요청 당시 ${esc(q.productId || '-')} → 현재 ${esc(curPids || '-')}`;
   const vr = view.find((x) => x.key === row.key);
   return `<div class="item req ${done ? 'dim' : ''}">
     <div class="t">${esc(REQ_KIND[q.kind])} · ${esc(q.productName)}${q.itemName ? ' · ' + esc(q.itemName) : ''}</div>
@@ -433,14 +433,32 @@ async function copyRequest(btn) {
   if (!row) return;
   const kind = btn.dataset.req;
   const rows = kind === 'merge' ? view.filter((x) => x.sellerProductId === row.sellerProductId) : [row];
-  const payload = inquiryPayload(kind, rows);
+  const prevReq = requests[requestKey(kind, row)];
+  const opts = {};
+  if (kind === 'merge') {
+    // 결합 기준 노출상품ID 선택 (기본: 옵션이 가장 많은 노출상품 → 아이템위너 있는 노출상품)
+    const plan = mergePlan(rows, prevReq && prevReq.targetPid);
+    if (plan.candidates.length > 1) {
+      const list = plan.candidates.map((c) => `· ${c.pid} — 옵션 ${c.count}개${c.winner ? ', 아이템위너 있음' : ''}`).join('\n');
+      const ans = prompt(`어느 노출상품ID로 결합할까요? (나머지 옵션이 이 상품 페이지로 옮겨집니다)\n\n${list}\n\n결합 기준 노출상품ID:`, plan.target);
+      if (ans === null) return;
+      const pid = ans.trim();
+      if (!plan.candidates.some((c) => c.pid === pid)) { alert(`노출상품ID ${pid} 은(는) 이 상품의 노출상품이 아닙니다. 후보 중에서 입력하세요.`); return; }
+      opts.targetPid = pid;
+    } else opts.targetPid = plan.target;
+  } else {
+    // 노출상품ID가 바뀐 옵션이면 원래 노출상품ID로 되돌려 달라고 요청
+    const ch = (current.changes || []).find((c) => c.type === 'PRODUCT_ID_CHANGED' && c.row.key === row.key);
+    opts.fromPid = (ch && ch.from) || row.pidChangedFrom || (prevReq && prevReq.fromPid) || '';
+  }
+  const payload = inquiryPayload(kind, rows, opts);
   try { await navigator.clipboard.writeText(payload.text); } catch (e) { /* 클립보드 실패해도 자동 입력은 진행 */ }
   await chrome.storage.local.set({ pendingInquiry: payload });
   chrome.tabs.create({ url: INQUIRY_FORM_URL, active: true });
   // 요청 기록 → 해당 문제는 「요청 중」으로 이동 (다시 문의하면 요청일만 갱신)
-  const entry = requestEntry(kind, rows, btn.dataset.issue);
+  const entry = requestEntry(kind, rows, btn.dataset.issue, opts);
   const prev = requests[entry.key];
-  requests[entry.key] = prev && !prev.doneAt ? { ...prev, at: entry.at, again: (prev.again || 0) + 1 } : entry;
+  requests[entry.key] = prev && !prev.doneAt ? { ...prev, ...opts, at: entry.at, again: (prev.again || 0) + 1 } : entry;
   await saveRequests();
 }
 

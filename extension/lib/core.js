@@ -324,38 +324,55 @@ export const wingModifyUrl = (sellerProductId) =>
 
 // 온라인 문의 폼 자동 입력용 데이터 (content/inquiry-fill.js 가 사용)
 // kind: 'sep' = 상이한 상품 분리, 'merge' = 옵션 결합
-export function inquiryPayload(kind, rows) {
+// opts: { targetPid (결합 기준 노출상품ID), fromPid (분리 후 되돌릴 원래 노출상품ID) }
+export function inquiryPayload(kind, rows, opts = {}) {
   const r0 = rows[0];
-  const req = kind === 'merge' ? mergeRequest(rows) : separationRequest(r0);
-  const pids = [...new Set(rows.map((r) => r.productId).filter(Boolean))];
+  if (kind === 'merge') {
+    const plan = mergePlan(rows, opts.targetPid);
+    const req = mergeRequest(rows, plan.target);
+    return {
+      kind, subject: req.title, description: req.body,
+      // 옵션: 결합 기준 노출상품으로 옮길 옵션ID
+      optionName: plan.move.map((r) => optLabel(r)).join(', '),
+      productId: [plan.target, ...plan.others].join(', '),
+      productName: r0.productName, vendorId: r0.vendorId, text: req.text, targetPid: plan.target, createdAt: Date.now(),
+    };
+  }
+  const req = separationRequest(r0, opts);
   return {
-    kind,
-    subject: req.title,
-    description: req.body,
-    optionName: kind === 'merge' ? rows.map((r) => r.itemName || r.vendorItemId).join(', ') : (r0.itemName || r0.vendorItemId),
-    productId: kind === 'merge' ? pids.join(', ') : (r0.productId || ''),
-    productName: r0.productName,
-    vendorId: r0.vendorId,
-    text: req.text,
-    createdAt: Date.now(),
+    kind, subject: req.title, description: req.body,
+    optionName: optLabel(r0),
+    productId: r0.productId || '',
+    productName: r0.productName, vendorId: r0.vendorId, text: req.text, fromPid: opts.fromPid || '', createdAt: Date.now(),
   };
 }
+const optLabel = (r) => `${r.vendorItemId}${r.itemName ? ` (${r.itemName})` : ''}`;
+const pageUrl = (pid) => (/^\d+$/.test(String(pid || '')) ? ` (https://www.coupang.com/vp/products/${pid})` : '');
 
 // ── 온라인 문의 요청서 (A5 분리 / A6 결합) ──
-// 상이한 상품과 잘못 매칭된 옵션의 분리 요청서
-export function separationRequest(r) {
-  const title = `[상이한 상품 분리 요청] 옵션ID ${r.vendorItemId}`;
+// 분리 요청: 어떤 옵션(옵션ID)을 어느 노출상품(노출상품ID)에서 분리할지, 분리 후 어떻게 할지(원래 노출상품ID로 복구 / 단독 노출상품)
+export function separationRequest(r, opts = {}) {
+  const pid = r.productId || '(확인 필요)';
+  const from = opts.fromPid && String(opts.fromPid) !== String(r.productId) ? String(opts.fromPid) : '';
+  const title = `[상이한 상품 분리 요청] 옵션ID ${r.vendorItemId} · 노출상품ID ${pid}에서 분리`;
   const body = [
     '안녕하세요.',
-    '아래 옵션이 상이한 상품과 잘못 결합(매칭)되어 있어 분리를 요청드립니다.',
+    `아래 옵션이 상이한 상품(노출상품ID ${pid})과 잘못 결합(매칭)되어 있어 분리를 요청드립니다.`,
     '',
-    `- 업체코드: ${r.vendorId || '(업체코드)'}`,
+    '■ 분리할 옵션',
+    `- 옵션ID: ${optLabel(r)}`,
     `- 등록상품ID: ${r.sellerProductId}`,
-    `- 옵션ID: ${r.vendorItemId}`,
-    `- 노출상품ID: ${r.productId || '(확인 필요)'}`,
-    `- 상품명: ${r.productName}${r.itemName ? ` / 옵션: ${r.itemName}` : ''}`,
-    `- 브랜드: ${r.brand || '-'}`,
-    `- 판매자상품코드: ${r.externalSku || '-'}`,
+    `- 업체코드: ${r.vendorId || '(업체코드)'}`,
+    `- 상품명: ${r.productName}`,
+    `- 브랜드: ${r.brand || '-'} / 판매자상품코드: ${r.externalSku || '-'}`,
+    '',
+    '■ 분리할 대상 (현재 잘못 결합된 노출상품)',
+    `- 노출상품ID: ${pid}${pageUrl(r.productId)}`,
+    '',
+    '■ 요청 사항',
+    from
+      ? `- 옵션ID ${r.vendorItemId} 을(를) 노출상품ID ${pid} 에서 분리하여, 원래 노출상품ID ${from}${pageUrl(from)} 로 되돌려 주세요. (노출상품ID가 ${from} → ${pid} 로 바뀐 뒤 상이한 상품과 결합됨)`
+      : `- 옵션ID ${r.vendorItemId} 을(를) 노출상품ID ${pid} 에서 분리하여 단독 노출상품으로 노출해 주세요.`,
     '',
     '상이한 점: (브랜드 / 모델번호 / 구성·수량 / 사양 중 다른 점을 구체적으로 적어주세요)',
     '',
@@ -365,30 +382,48 @@ export function separationRequest(r) {
   return { title, body, text: `${title}\n\n${body}` };
 }
 
-// 여러 노출상품으로 나뉜 같은 등록상품의 옵션 결합 요청서
-export function mergeRequest(rows) {
-  const r0 = rows[0];
+// 결합 기준 노출상품 고르기: 지정값 → 옵션이 가장 많은 노출상품 → 아이템위너 옵션이 있는 노출상품
+export function mergePlan(rows, targetPid) {
   const byPid = new Map();
   for (const r of rows) {
-    const k = r.productId || '(미확인)';
-    if (!byPid.has(k)) byPid.set(k, []);
-    byPid.get(k).push(r.itemName || r.vendorItemId);
+    if (!r.productId) continue;
+    if (!byPid.has(r.productId)) byPid.set(r.productId, []);
+    byPid.get(r.productId).push(r);
   }
-  const title = `[옵션 결합 요청] 등록상품ID ${r0.sellerProductId}`;
+  const cands = [...byPid.entries()].map(([pid, list]) => ({ pid, list, winner: list.some((r) => r.exposure === 'WINNER') }))
+    .sort((a, b) => b.list.length - a.list.length || b.winner - a.winner);
+  const target = targetPid && byPid.has(String(targetPid)) ? String(targetPid) : (cands[0] ? cands[0].pid : '');
+  return {
+    target, candidates: cands.map((c) => ({ pid: c.pid, count: c.list.length, winner: c.winner })),
+    keep: byPid.get(target) || [], move: rows.filter((r) => r.productId && r.productId !== target),
+    others: cands.map((c) => c.pid).filter((p) => p !== target),
+  };
+}
+
+// 결합 요청: 어느 노출상품ID(기준)로, 어떤 옵션ID들을 옮겨 결합할지
+export function mergeRequest(rows, targetPid) {
+  const r0 = rows[0];
+  const plan = mergePlan(rows, targetPid);
+  const title = `[옵션 결합 요청] 등록상품ID ${r0.sellerProductId} · 노출상품ID ${plan.target || '(확인 필요)'}로 결합`;
   const body = [
     '안녕하세요.',
-    '동일한 상품의 옵션이 여러 노출상품(상품 페이지)으로 분리되어 있어 하나의 상품 페이지로 결합을 요청드립니다.',
+    `동일한 상품의 옵션이 여러 노출상품(상품 페이지)으로 분리되어 있어, 노출상품ID ${plan.target} 로 결합을 요청드립니다.`,
     '',
     `- 업체코드: ${r0.vendorId || '(업체코드)'}`,
     `- 등록상품ID: ${r0.sellerProductId}`,
     `- 상품명: ${r0.productName}`,
     `- 브랜드: ${r0.brand || '-'}`,
-    '- 현재 분리 상태:',
-    ...[...byPid.entries()].map(([pid, names]) => `  · 노출상품ID ${pid}: ${names.join(', ')}`),
+    '',
+    '■ 결합 기준 노출상품 (이 상품 페이지로 합쳐 주세요)',
+    `- 노출상품ID: ${plan.target}${pageUrl(plan.target)}`,
+    `  현재 옵션: ${plan.keep.map(optLabel).join(', ') || '-'}`,
+    '',
+    `■ 결합할 옵션 (노출상품ID ${plan.target} 로 이동)`,
+    ...plan.move.map((r) => `- 옵션ID ${optLabel(r)} — 현재 노출상품ID ${r.productId}`),
     '',
     '모두 같은 브랜드·모델의 옵션(색상/사이즈/수량 차이)입니다. 확인 후 결합 부탁드립니다. 감사합니다.',
   ].join('\n');
-  return { title, body, text: `${title}\n\n${body}` };
+  return { title, body, text: `${title}\n\n${body}`, target: plan.target };
 }
 
 // ── 분리·결합 요청 관리 (요청 중 목록) ─────────────────────
@@ -399,9 +434,10 @@ export const REQUEST_COVERS = { sep: ['LOSER', 'PRODUCT_ID_CHANGED'], merge: ['S
 export const REQUEST_STALE_DAYS = 14;
 export const requestKey = (kind, r) => (kind === 'merge' ? `merge|${r.sellerProductId}` : `sep|${r.vendorItemId || r.key}`);
 
-export function requestEntry(kind, rows, issue) {
+export function requestEntry(kind, rows, issue, opts = {}) {
   const r0 = rows[0];
   return {
+    targetPid: opts.targetPid || '', fromPid: opts.fromPid || '',
     key: requestKey(kind, r0), kind, issue: issue || (kind === 'merge' ? 'SPLIT' : 'LOSER'), at: new Date().toISOString(),
     sellerProductId: r0.sellerProductId, vendorItemIds: rows.map((r) => r.vendorItemId),
     productId: r0.productId || '', productIds: [...new Set(rows.map((r) => r.productId).filter(Boolean))],

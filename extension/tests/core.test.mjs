@@ -1,7 +1,7 @@
 // core.js 로직 테스트: node tests/core.test.mjs
 import {
   normalize, applyFilterMembership, diagnose, summarize, diffSnapshots, toCSV, demoScan, isInactive,
-  ignoreKey, ignoreEntry, applyIgnores, ignoredList, isIgnored, productLinks, buildLinkIndex, inquiryPayload, wingModifyUrl, separationRequest, mergeRequest,
+  ignoreKey, ignoreEntry, applyIgnores, ignoredList, isIgnored, productLinks, buildLinkIndex, inquiryPayload, wingModifyUrl, separationRequest, mergeRequest, mergePlan,
   requestKey, requestEntry, requestStatus, applyRequests, matchTicket,
 } from '../lib/core.js';
 import assert from 'node:assert/strict';
@@ -67,19 +67,29 @@ assert.equal(hl.coupang, ''); assert.equal(hl.coupangHidden, true);
 // 무시 목록 항목(노출 상태 없음)도 색인으로 연결
 assert.equal(productLinks({ productId: '8521745748', vendorItemId: '92180833564' }, LI).coupang, 'https://www.coupang.com/vp/products/8521745748?vendorItemId=92180833559');
 
-// 요청서
+// 요청서: 옵션ID·노출상품ID와 분리/결합 대상을 명시
 const sep = separationRequest(a1);
-assert.ok(sep.title.includes('92986189240') && sep.body.includes('업체코드: A00000001') && sep.body.includes('노출상품ID: 7748870624'));
+assert.ok(sep.title.includes('옵션ID 92986189240') && sep.title.includes('노출상품ID 7748870624'), sep.title);
+assert.ok(sep.body.includes('업체코드: A00000001') && sep.body.includes('- 노출상품ID: 7748870624') && sep.body.includes('- 옵션ID: 92986189240 (레드)'));
+assert.ok(sep.body.includes('단독 노출상품'), '원래 노출상품ID를 모르면 단독 노출상품으로 분리');
+const sepBack = separationRequest(a1, { fromPid: '5550001' });
+assert.ok(sepBack.body.includes('원래 노출상품ID 5550001'), '노출상품ID가 바뀐 경우 원래 ID로 복구 요청');
 const mg = mergeRequest(rr);
-assert.ok(mg.body.includes('노출상품ID 7748870624: 레드') && mg.body.includes('노출상품ID 8904324850: 블루'));
+assert.ok(mg.title.includes('등록상품ID') && mg.title.includes(`노출상품ID ${mg.target}로 결합`), mg.title);
+const other = mg.target === '7748870624' ? '8904324850' : '7748870624';
+assert.ok(mg.body.includes(`- 노출상품ID: ${mg.target}`) && mg.body.includes(`현재 노출상품ID ${other}`), mg.body);
+const mg2 = mergeRequest(rr, '8904324850');
+assert.equal(mg2.target, '8904324850');
+assert.ok(mg2.body.includes('- 옵션ID 92986189240 (레드) — 현재 노출상품ID 7748870624'), mg2.body);
+assert.equal(mergePlan(rr, '999').target, mergePlan(rr).target, '후보가 아닌 기준 ID는 무시');
 
 // 온라인 문의 자동 입력 데이터
 const ps = inquiryPayload('sep', [a1]);
-assert.equal(ps.optionName, '레드'); assert.equal(ps.productId, '7748870624'); assert.equal(ps.vendorId, 'A00000001');
+assert.equal(ps.optionName, '92986189240 (레드)'); assert.equal(ps.productId, '7748870624'); assert.equal(ps.vendorId, 'A00000001');
 assert.ok(ps.subject.startsWith('[상이한 상품 분리 요청]') && ps.description.includes('옵션ID: 92986189240'));
-const pm = inquiryPayload('merge', rr);
-assert.equal(pm.optionName, '레드, 블루'); assert.equal(pm.productId, '7748870624, 8904324850');
-assert.ok(pm.subject.startsWith('[옵션 결합 요청]'));
+const pm = inquiryPayload('merge', rr, { targetPid: '8904324850' });
+assert.equal(pm.optionName, '92986189240 (레드)'); assert.equal(pm.productId, '8904324850, 7748870624'); assert.equal(pm.targetPid, '8904324850');
+assert.ok(pm.subject.startsWith('[옵션 결합 요청]') && pm.subject.includes(String(rr[0].sellerProductId)), '문의 연결용: 제목에 등록상품ID');
 
 // 데모 데이터 + 스냅샷 비교
 const run = (seed) => {

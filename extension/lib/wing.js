@@ -17,7 +17,7 @@
 // 상품 목록 1페이지 + 노출 상태
 export async function wingListPageInPage(opts) {
   const { page = 1, pageSize = 50, collectStatus = true, delayMs = 2000 } = opts || {};
-  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.5)))); // 간격을 불규칙하게 (차단 방지)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.7 + Math.random() * 1.1)))); // 간격을 불규칙하게 (차단 방지)
   async function call(url, init) {
     let res;
     try { res = await fetch(url, { credentials: 'include', ...init }); } catch (e) { return { error: 'NETWORK', message: String(e) }; }
@@ -38,7 +38,7 @@ export async function wingListPageInPage(opts) {
   const list = d.productList || [];
   const out = { list, totalPages: (d.pagination && d.pagination.totalPages) || 0, totalCount: (d.pagination && d.pagination.totalCount) || 0, statusError: null };
   if (collectStatus && list.length) {
-    await sleep(Math.round(delayMs / 2));
+    await sleep(Math.round(delayMs * 0.7));
     const inventoryRequests = list
       .map((p) => ({ vendorInventoryId: p.vendorInventoryId, vendorItemIds: (p.vendorInventoryItems || []).map((i) => i.vendorItemId) }))
       .filter((x) => x.vendorItemIds.length);
@@ -66,7 +66,7 @@ export async function wingListPageInPage(opts) {
 // 상세 정보 묶음: ids = 등록상품ID 목록 → { details: { 등록상품ID: { 옵션ID: _detail } }, done, error }
 export async function wingDetailBatchInPage(opts) {
   const { ids = [], delayMs = 2000 } = opts || {};
-  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.5))));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.7 + Math.random() * 1.1)))); // 0.7~1.8배
   const details = {};
   let done = 0;
   for (let i = 0; i < ids.length; i++) {

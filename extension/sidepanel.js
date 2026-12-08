@@ -116,7 +116,7 @@ $('saveSettings').addEventListener('click', async () => {
     type: 'saveSettings',
     settings: {
       autoScan: $('autoScan').checked, adsReminder: $('adsReminder').checked, scanHour: Number($('scanHour').value), notify: $('notify').checked,
-      demoMode: $('demoMode').checked, delayMs: Math.max(1500, Number($('delayMs').value) || 2000), adsDelayMs: Math.max(3000, Number($('adsDelayMs').value) || 4000),
+      demoMode: $('demoMode').checked, delayMs: Math.max(3000, Number($('delayMs').value) || 3000), adsDelayMs: Math.max(5000, Number($('adsDelayMs').value) || 5000),
       excludeInactive: $('excludeInactive').checked, collectDetail: $('collectDetail').checked,
     },
   });
@@ -209,7 +209,7 @@ function renderOverview() {
   if (current.demo) notes.push('(데모 데이터)');
   if (current.truncated) notes.push('상품이 많아 앞 200페이지만 읽었습니다');
   if (current.excluded) notes.push(`판매중지·판매불가 옵션 ${current.excluded}개 제외`);
-  if (current.detailTargets) notes.push(`상세 수집 ${current.detailCount}/${current.detailTargets}개 상품`);
+  if (current.detailTargets) notes.push(`상세 정보 새로 조회 ${current.detailCount}/${current.detailTargets}개 상품 (나머지는 3일 안에 조회한 값)`);
   if (current.filterErrors && current.filterErrors.length) notes.push(current.filterErrors.join(', '));
   $('snapInfo').textContent = `점검 시각: ${fmt(current.at)} ${notes.join(' / ')}`;
 }
@@ -621,8 +621,8 @@ async function load() {
   $('demoMode').checked = !!settings.demoMode;
   $('excludeInactive').checked = settings.excludeInactive !== false;
   $('collectDetail').checked = settings.collectDetail !== false;
-  $('delayMs').value = settings.delayMs ?? 2000;
-  $('adsDelayMs').value = settings.adsDelayMs ?? 4000;
+  $('delayMs').value = Math.max(3000, settings.delayMs ?? 3000);
+  $('adsDelayMs').value = Math.max(5000, settings.adsDelayMs ?? 5000);
 }
 
 chrome.storage.onChanged.addListener((changes) => {

@@ -8,7 +8,7 @@ import { categoriesFromRows, rowsHaveCategory, demoTrends, TRENDS_PAGE_URL } fro
 import { AD_PRODUCT_ISSUES, normalizeAds, demoAds, validateChange, pickKeywordReport, keywordReportMeta } from './lib/adcore.js';
 import { normalize, isInactive, applyFilterMembership, diagnose, summarize, diffSnapshots, demoScan, ISSUE_DEFS, isIgnored, applyIgnores } from './lib/core.js';
 
-const DEFAULT_SETTINGS = { autoScan: true, adsReminder: true, scanHour: 9, demoMode: false, pageSize: 50, delayMs: 2000, keepSnapshots: 7, notify: true, excludeInactive: true, collectDetail: true };
+const DEFAULT_SETTINGS = { autoScan: true, adsReminder: true, scanHour: 9, demoMode: false, pageSize: 50, delayMs: 3000, keepSnapshots: 7, notify: true, excludeInactive: true, collectDetail: true };
 const WING_LIST_URL = 'https://wing.coupang.com/vendor-inventory/list';
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -89,7 +89,31 @@ async function findOrOpenWingTab() {
 //  - 로그인 만료·차단·네트워크 오류: 멈춤 상태로 저장 → 문제 해결 후 이어서 점검
 //  - 브라우저 종료·PC 절전 등으로 백그라운드가 멈추면 다음 실행 때 「멈춤」으로 표시
 const JOB_TTL = 12 * 3600000;        // 12시간이 지난 진행 상황은 버리고 처음부터
-const DETAIL_BATCH = 15;             // 상세 정보 한 단계에 15개 (약 30초)
+const DETAIL_BATCH = 10;             // 상세 정보 한 단계에 10개
+const DETAIL_MAX = 150;              // 한 번 점검에서 새로 조회하는 상세 정보 최대 개수 (나머지는 저장해 둔 값 사용)
+const DETAIL_TTL = 3 * 86400000;     // 상세 정보(노출상품ID 등) 재사용 기간 3일 — 문제 있는 상품은 매번 다시 조회
+// 요청 간격 (WING이 짧은 시간에 요청이 많으면 상품 상세 화면까지 막으므로 넉넉하게, 불규칙하게)
+const WING_MIN_GAP = 3000;
+const wingGap = (s) => Math.max(WING_MIN_GAP, Number(s.delayMs) || WING_MIN_GAP);
+const rnd = (a, b) => a + Math.random() * (b - a);
+let paceSteps = 0, paceRestAt = 4 + Math.floor(Math.random() * 3);
+// 단계 사이 쉬기: 기본 간격 × 1~2.2배, 4~6단계마다 45~90초 길게 쉼
+async function pace(s) {
+  await new Promise((r) => setTimeout(r, wingGap(s) * rnd(1, 2.2)));
+  if (++paceSteps >= paceRestAt) {
+    paceSteps = 0; paceRestAt = 4 + Math.floor(Math.random() * 3);
+    await new Promise((r) => setTimeout(r, rnd(45000, 90000)));
+  }
+}
+// 상세 조회 대상: 문제 있는 상품 → 저장된 상세가 없는 상품 → 오래된 순, 최대 DETAIL_MAX개
+function pickDetailTargets(list, cache, now = Date.now()) {
+  const problem = (p) => (p.vendorInventoryItems || []).some((it) => it._status && (it._status.suppressed || it._status.displayStatus !== 'ITEM_WINNER'));
+  return list.filter((p) => p.productStatus !== 'SUSPENDED')
+    .map((p) => { const c = cache[String(p.vendorInventoryId)]; return { id: p.vendorInventoryId, prob: problem(p), at: c ? Date.parse(c.at) : 0 }; })
+    .filter((x) => x.prob || now - x.at > DETAIL_TTL)
+    .sort((a, b) => (b.prob - a.prob) || (a.at - b.at))
+    .slice(0, DETAIL_MAX).map((x) => x.id);
+}
 let stopRequested = false;
 
 async function loadJob() {
@@ -156,8 +180,8 @@ export async function runScan(trigger = 'manual', opts = {}) {
       // 1) 상품 목록 + 노출 상태 (페이지 단위)
       while (job.stage === 'list') {
         if (stopRequested) throw { code: 'STOPPED' };
-        if (job.page > 1) await sleep(s.delayMs);
-        const r = await inWing(state, wingListPageInPage, { page: job.page, pageSize: s.pageSize, collectStatus: true, delayMs: s.delayMs });
+        if (job.page > 1) await pace(s);
+        const r = await inWing(state, wingListPageInPage, { page: job.page, pageSize: s.pageSize, collectStatus: true, delayMs: wingGap(s) });
         if (r.error) throw { code: r.error.error || 'API' };
         job.list.push(...r.list);
         job.totalPages = r.totalPages;
@@ -167,7 +191,18 @@ export async function runScan(trigger = 'manual', opts = {}) {
         if (job.page > job.totalPages || job.page > 200 || !r.list.length) {
           job.truncated = job.totalPages > 200;
           job.stage = s.collectDetail ? 'detail' : 'done';
-          job.detailTargets = job.list.filter((p) => p.productStatus !== 'SUSPENDED').slice(0, 600).map((p) => p.vendorInventoryId);
+          let { detailCache = null, snapshots: prevSnaps = [] } = await chrome.storage.local.get(['detailCache', 'snapshots']);
+          if (!detailCache) {   // 처음: 직전 점검 결과의 노출상품ID 등으로 채워 두고, 오래된 것부터 차례로 다시 조회
+            detailCache = {};
+            const last = prevSnaps[prevSnaps.length - 1];
+            if (last && !last.demo) for (const r of last.rows || []) {
+              if (!r.productId || !r.hasDetail) continue;
+              const c = detailCache[r.sellerProductId] || (detailCache[r.sellerProductId] = { at: last.at, m: {} });
+              c.m[r.vendorItemId] = { productId: r.productId, itemId: r.itemId, missingRequiredAttributeNames: r.missingAttrs || [], cdsSuppressTags: [], hasCdsSuppressed: false };
+            }
+            await chrome.storage.local.set({ detailCache });
+          }
+          job.detailTargets = pickDetailTargets(job.list, detailCache);
         }
         await saveJob(job);
         await setStatus({ state: 'running', trigger: job.trigger, progress: jobProgress(job) });
@@ -179,11 +214,17 @@ export async function runScan(trigger = 'manual', opts = {}) {
         if (stopRequested) throw { code: 'STOPPED' };
         const ids = job.detailTargets.slice(job.detailDone, job.detailDone + DETAIL_BATCH);
         if (!ids.length) { job.stage = 'done'; break; }
-        await sleep(s.delayMs);
-        const r = await inWing(state, wingDetailBatchInPage, { ids, delayMs: s.delayMs });
+        await pace(s);
+        const r = await inWing(state, wingDetailBatchInPage, { ids, delayMs: Math.round(wingGap(s) * 1.5) });
+        const fresh = {};
         for (const [pid, m] of Object.entries(r.details || {})) {
           const p = byId.get(String(pid));
           if (p) for (const it of p.vendorInventoryItems || []) if (m[String(it.vendorItemId)]) it._detail = m[String(it.vendorItemId)];
+          fresh[String(pid)] = { at: new Date().toISOString(), m };
+        }
+        if (Object.keys(fresh).length) {
+          const { detailCache = {} } = await chrome.storage.local.get('detailCache');
+          await chrome.storage.local.set({ detailCache: { ...detailCache, ...fresh } });
         }
         job.detailDone += r.done || 0;
         if (r.error) {
@@ -193,6 +234,19 @@ export async function runScan(trigger = 'manual', opts = {}) {
         if (job.detailDone >= job.detailTargets.length) job.stage = 'done';
         await saveJob(job);
         await setStatus({ state: 'running', trigger: job.trigger, progress: jobProgress(job) });
+      }
+      // 이번에 조회하지 않은 상품은 저장해 둔 상세 정보(3일 안) 사용
+      if (s.collectDetail) {
+        const { detailCache = {} } = await chrome.storage.local.get('detailCache');
+        const live = new Set(job.list.map((p) => String(p.vendorInventoryId)));
+        for (const p of job.list) {
+          const c = detailCache[String(p.vendorInventoryId)];
+          if (!c) continue;
+          for (const it of p.vendorInventoryItems || []) if (!it._detail && c.m[String(it.vendorItemId)]) it._detail = c.m[String(it.vendorItemId)];
+        }
+        // 사라진 상품의 상세 정보는 정리
+        const kept = Object.fromEntries(Object.entries(detailCache).filter(([k]) => live.has(k)));
+        if (Object.keys(kept).length !== Object.keys(detailCache).length) await chrome.storage.local.set({ detailCache: kept });
       }
       raw = {
         all: { list: job.list, totalCount: job.totalCount, truncated: !!job.truncated }, filters: {},
@@ -259,7 +313,7 @@ export async function runScan(trigger = 'manual', opts = {}) {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.5))));
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 1.0))));
 
 function errorText(code) {
   return {
@@ -389,7 +443,7 @@ async function runAdsScan(days = 7) {
       const productTargets = lastP ? (lastP.rows || []).filter((r) => (r.issues || []).some((i) => AD_PRODUCT_ISSUES.includes(i))).map((r) => r.vendorItemId) : [];
       const tab = await showAdsTab();
       const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: adsScanInPage,
-        args: [{ days, delayMs: Math.max(3000, s.adsDelayMs || 4000), maxDetail: 20, skipDetailIds: Object.keys(cached),
+        args: [{ days, delayMs: Math.max(5000, s.adsDelayMs || 5000), maxDetail: 20, skipDetailIds: Object.keys(cached),
           productTargets: productTargets.slice(0, 5000), adsIndex, maxListPages: 10 }] });
       raw = res && res.result;
       if (!raw) throw { code: 'INJECT' };
@@ -457,7 +511,7 @@ async function fetchKeywordReport(tab, s, { force = false } = {}) {
     const { kwReport = null, kwRaw = null } = await chrome.storage.local.get(['kwReport', 'kwRaw']);
     const have = (kwRaw && kwRaw.meta && kwRaw.meta.id) || (kwReport && kwReport.meta && kwReport.meta.id);
     if (!force && have === String(pick.id)) return { ok: true, loaded: false, reason: 'SAME' };
-    await wait(Math.max(3000, s.adsDelayMs || 4000));
+    await wait(Math.max(5000, s.adsDelayMs || 5000));
     const [f] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: adsReportFileInPage, args: [{ id: pick.id }] });
     const file = f && f.result;
     if (!file) return { ok: false, error: 'INJECT' };
@@ -569,7 +623,7 @@ async function runTrends(opts = {}) {
       opts.fresh = fresh;
       const [res] = await chrome.scripting.executeScript({
         target: { tabId: tab.id }, func: trendsInPage,
-        args: [{ categories, detail: opts.detail !== false, limit: 60, delayMs: Math.max(3000, (s.delayMs || 1500) * 2), maxKeywords: 60, skipKeywords: Object.keys(fresh),
+        args: [{ categories, detail: opts.detail !== false, limit: 60, delayMs: Math.max(5000, wingGap(s) * 2), maxKeywords: 60, skipKeywords: Object.keys(fresh),
           myProductIds: [...new Set(mine.map((r) => r.productId).filter(Boolean))], myVendorItemIds: mine.map((r) => r.vendorItemId).filter(Boolean) }],
       });
       raw = res && res.result;
@@ -683,7 +737,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await scheduleAlarm();
       sendResponse({ ok: true });
     } else if (msg.type === 'clearData') {
-      await chrome.storage.local.remove(['snapshots', 'status', 'adsSnapshots', 'adsStatus', 'trendsSnapshot', 'trendsStatus', 'adCpcCache', 'adsIndex', 'scanJob']);
+      await chrome.storage.local.remove(['snapshots', 'status', 'adsSnapshots', 'adsStatus', 'trendsSnapshot', 'trendsStatus', 'adCpcCache', 'adsIndex', 'scanJob', 'detailCache', 'kwReport', 'kwSummary', 'kwRaw']);
       sendResponse({ ok: true });
     }
   })();

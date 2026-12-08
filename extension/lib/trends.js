@@ -13,7 +13,7 @@ export async function trendsInPage(opts) {
   const o = Object.assign({ categories: [], detail: true, limit: 60, delayMs: 3000, myProductIds: [], myVendorItemIds: [], skipKeywords: [], maxKeywords: 60 }, opts || {});
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 사람처럼 간격을 불규칙하게 (대기 시간 ×0.7~1.4)
-  const pause = () => sleep(Math.round(o.delayMs * (0.7 + Math.random() * 0.7)));
+  const pause = () => sleep(Math.round(o.delayMs * (0.7 + Math.random() * 1.1)));
   const progress = (phase, done, total) => { try { chrome.runtime.sendMessage({ type: 'trendsProgress', phase, done, total }); } catch (e) { /* 무시 */ } };
   const xsrf = decodeURIComponent((document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/) || [])[1] || '');
   const H = { Accept: 'application/json, text/plain, */*', 'X-XSRF-TOKEN': xsrf, 'X-CP-PT-locale': 'ko' };

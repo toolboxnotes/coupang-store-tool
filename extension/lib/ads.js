@@ -13,7 +13,7 @@ export async function adsScanInPage(opts) {
   // 광고센터는 요청이 빠르면 막히므로 간격을 넉넉하게 (기본 4초, 불규칙)
   const { days = 7, delayMs = 4000, chunk = 20, maxDetail = 20, skipDetailIds = [],
     productTargets = [], adsIndex = {}, maxListPages = 10, indexMaxAgeDays = 7 } = opts || {};
-  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.5)))); // 간격을 불규칙하게 (차단 방지)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.9)))); // 간격을 불규칙하게 (차단 방지)
   const progress = (phase, done, total) => {
     try { chrome.runtime.sendMessage({ type: 'adsProgress', phase, done, total }); } catch (e) { /* 무시 */ }
   };

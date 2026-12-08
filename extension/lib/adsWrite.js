@@ -8,7 +8,7 @@
 //    - ON/OFF     POST /marketing/tetris-api/campaign/update                         {campaignId, isActive}
 //    각 변경 후 다시 조회해서 실제로 바뀌었는지 확인합니다. 제외 키워드는 API로 바꾸지 않습니다 (사용자가 편집 화면에서 직접).
 export async function adsApplyInPage(changes) {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.5)))); // 불규칙 간격 (차단 방지)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, Math.round(ms * (0.8 + Math.random() * 0.9)))); // 불규칙 간격 (차단 방지)
   if (/\/user\/login/.test(location.pathname)) return { error: 'ADS_AUTH' };
 
   async function post(url, body) {

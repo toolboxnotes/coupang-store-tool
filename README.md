@@ -7,7 +7,7 @@ WING과 쿠팡 광고센터에서 이미 로그인한 화면의 데이터를 읽
 > 쿠팡이 공개하지 않은 화면 내부 요청을 사용하므로, 쿠팡 화면이 바뀌면 동작하지 않을 수 있습니다.
 > 사용 전 쿠팡 판매자·광고 이용약관을 확인하고, 사용에 따른 책임은 사용자에게 있습니다.
 
-- 현재 버전: **0.9.1** (변경 내용: [CHANGELOG.md](CHANGELOG.md))
+- 현재 버전: **0.9.2** (변경 내용: [CHANGELOG.md](CHANGELOG.md))
 - 화면·설명: 한국어
 - 사용 설명(블로그): **[쿠팡 아이템위너·매칭 분리·광고 ROAS 점검 무료 크롬 확장](https://toolboxnotes.com/ko/posts/coupang-store-tool-chrome-extension/)**
 - 마진율 계산: **[쿠팡 수수료·마진 계산기](https://toolboxnotes.com/ko/tools/coupang-fee-calculator/)** (광고 분석의 마진율 입력용)
